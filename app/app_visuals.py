@@ -1,296 +1,167 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-app_visuals.py
-==============
-Everything that defines how the app *looks* — in one place.
-
-Contains:
-  COLORS      – full plant-inspired color palette (dict)
-  ICONS       – unicode emoji icon map (dict)
-  apply_theme(root)  – configure all ttk styles on the root window
-  ToolTip     – fade-in hover tooltip widget
-  AnimatedSpinner – spinning overlay shown during long operations
-"""
+"""Shared visual system for the Plant Segmenter desktop workspace."""
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, font as tkfont
 
-
-# =============================================================================
-# Color palette
-# =============================================================================
 
 COLORS: dict[str, str] = {
-    # ── Backgrounds — dark charcoal/slate, only 2 shades ─────────────────────
-    'bg_dark':        '#1e1e2e',   # Deep charcoal  — main window background
-    'bg_medium':      '#2a2a3e',   # Slate panel    — panel / labelframe backgrounds
-    'bg_light':       '#35354f',   # Lifted slate   — section headers, masks panel
-    'bg_pale':        '#e8eaf6',   # Cool near-white — entry / combobox fields
-    'canvas_bg':      '#12121c',   # Almost black    — image-viewer canvas
-
-    # ── Accent — green used ONLY for interactive elements ─────────────────────
-    'accent':         '#40c074',   # Vivid mint-green  — primary buttons, active states
-    'accent_hover':   '#56d68a',   # Lighter mint      — hover
-    'accent_active':  '#2ea85e',   # Pressed / active
-    'highlight':      '#40c074',   # Selection / focus ring
-
-    # ── Text ──────────────────────────────────────────────────────────────────
-    'text_light':     '#e0e0f0',   # Soft white  — text on dark backgrounds
-    'text_dark':      '#12121c',   # Near-black  — text on light input fields
-    'text_muted':     '#8888aa',   # Dimmed grey — secondary labels, hints
-
-    # ── Status colours ────────────────────────────────────────────────────────
-    'success':        '#40c074',   # Green  (matches accent)
-    'warning':        '#ffb74d',   # Amber
-    'error':          '#ef5350',   # Red
-    'info':           '#42a5f5',   # Blue
-
-    # ── Structural ────────────────────────────────────────────────────────────
-    'border':         '#3a3a55',   # Subtle border / separator
+    'bg_dark': '#191e23',
+    'bg_medium': '#22282e',
+    'bg_light': '#2e363e',
+    'bg_pale': '#171d22',
+    'canvas_bg': '#101519',
+    'accent': '#75d5b5',
+    'accent_hover': '#99e3ca',
+    'accent_active': '#4ab792',
+    'highlight': '#75d5b5',
+    'text_light': '#e8eeed',
+    'text_dark': '#e8eeed',
+    'text_muted': '#a3afba',
+    'success': '#75d5b5',
+    'warning': '#eac17a',
+    'error': '#f28c8c',
+    'info': '#8ebfdb',
+    'border': '#39434c',
+    'on_accent': '#102b24',
+    'panel_header': '#272f36',
+    'selection': '#254b44',
+    'grid': '#182127',
 }
 
+# Section names carry the meaning; avoid platform-dependent emoji decoration.
+ICONS: dict[str, str] = dict.fromkeys(
+    ('model', 'image', 'enhance', 'sam', 'phenotype', 'action', 'masks',
+     'preview', 'training', 'folder', 'save', 'load', 'segment'), ''
+)
+ICONS.update(success='OK', warning='!', info='i')
 
-# =============================================================================
-# Icon map
-# =============================================================================
-
-ICONS: dict[str, str] = {
-    'model':    '🧠',
-    'image':    '🖼️',
-    'enhance':  '✨',
-    'sam':      '🎯',
-    'phenotype':'📊',
-    'action':   '⚡',
-    'masks':    '🎭',
-    'preview':  '👁️',
-    'training': '🔬',
-    'folder':   '📁',
-    'save':     '💾',
-    'load':     '📂',
-    'segment':  '✂️',
-    'success':  '✓',
-    'warning':  '⚠️',
-    'info':     'ℹ️',
+FONTS = {
+    'body': ('Helvetica', 11),
+    'small': ('Helvetica', 10),
+    'heading': ('Helvetica', 12, 'bold'),
+    'title': ('Helvetica', 21, 'bold'),
+    'mono': ('Menlo', 10),
 }
 
-
-# =============================================================================
-# Theme application
-# =============================================================================
 
 def apply_theme(root: tk.Tk) -> None:
-    """
-    Apply the dark scientific / VS Code-style theme to *root*.
-    Charcoal/slate backgrounds, white text everywhere, green ONLY on
-    interactive elements (buttons, focus rings, selections).
-    Call once during app initialisation, before building any widgets.
-    """
+    """Apply a legible graphite theme without introducing GUI dependencies."""
     c = COLORS
+    families = set(tkfont.families(root))
+    family = next((name for name in ('Avenir Next', 'Trebuchet MS', 'DejaVu Sans')
+                   if name in families), 'Helvetica')
+    mono = next((name for name in ('Menlo', 'Cascadia Mono', 'DejaVu Sans Mono')
+                 if name in families), 'Courier')
+    FONTS.update(body=(family, 11), small=(family, 10),
+                 heading=(family, 12, 'bold'), title=(family, 21, 'bold'),
+                 mono=(mono, 10))
+    for name in ('TkDefaultFont', 'TkTextFont', 'TkMenuFont', 'TkHeadingFont'):
+        tkfont.nametofont(name, root=root).configure(family=family, size=11)
+    tkfont.nametofont('TkFixedFont', root=root).configure(family=mono, size=10)
+    root.option_add('*Font', FONTS['body'])
+    root.option_add('*Listbox.background', c['bg_pale'])
+    root.option_add('*Listbox.foreground', c['text_light'])
+    root.option_add('*Listbox.selectBackground', c['selection'])
+    root.option_add('*Listbox.selectForeground', c['text_light'])
+    root.option_add('*TCombobox*Listbox.background', c['bg_light'])
+    root.option_add('*TCombobox*Listbox.foreground', c['text_light'])
+    root.option_add('*TCombobox*Listbox.selectBackground', c['selection'])
+    root.option_add('*Menu.background', c['bg_medium'])
+    root.option_add('*Menu.foreground', c['text_light'])
+
     style = ttk.Style(root)
     style.theme_use('clam')
+    style.configure('.', background=c['bg_medium'], foreground=c['text_light'],
+                    font=FONTS['body'], bordercolor=c['border'],
+                    lightcolor=c['border'], darkcolor=c['border'])
+    style.configure('TFrame', background=c['bg_medium'])
+    style.configure('Chrome.TFrame', background=c['bg_dark'])
+    style.configure('TLabel', background=c['bg_medium'], foreground=c['text_light'])
+    style.configure('Muted.TLabel', foreground=c['text_muted'], font=FONTS['small'])
+    style.configure('Heading.TLabel', font=FONTS['heading'])
+    style.configure('TSeparator', background=c['border'])
+    style.configure('TPanedwindow', background=c['bg_dark'])
+    style.configure('Sash', sashthickness=6, background=c['bg_dark'])
 
-    # ── Base widget styles ────────────────────────────────────────────────────
-    style.configure('TFrame',
-                    background=c['bg_dark'])
-    style.configure('TLabel',
-                    background=c['bg_dark'],
-                    foreground=c['text_light'],
-                    font=('Helvetica', 10))
-    style.configure('TCheckbutton',
-                    background=c['bg_dark'],
-                    foreground=c['text_light'],
-                    focuscolor=c['accent'],
-                    font=('Helvetica', 10))
-    style.configure('TRadiobutton',
-                    background=c['bg_dark'],
-                    foreground=c['text_light'],
-                    focuscolor=c['accent'],
-                    font=('Helvetica', 10))
-    style.configure('TSeparator',
-                    background=c['border'])
-    style.configure('TPanedwindow',
-                    background=c['bg_dark'])
+    for widget in ('TCheckbutton', 'TRadiobutton'):
+        style.configure(widget, background=c['bg_medium'],
+                        foreground=c['text_light'], focuscolor=c['accent'],
+                        indicatorbackground=c['bg_pale'], indicatorcolor=c['bg_pale'],
+                        padding=(0, 3))
+        style.map(widget, background=[('active', c['bg_medium'])],
+                  foreground=[('disabled', c['text_muted'])],
+                  indicatorbackground=[('selected', c['accent'])],
+                  indicatorcolor=[('selected', c['accent'])])
 
-    # Notebook tabs — slate bg, green underline on active
-    style.configure('TNotebook',
-                    background=c['bg_dark'],
-                    bordercolor=c['border'])
-    style.configure('TNotebook.Tab',
-                    background=c['bg_medium'],
-                    foreground=c['text_muted'],
-                    padding=(10, 4),
-                    font=('Helvetica', 10))
-    style.map('TNotebook.Tab',
-              background=[('selected', c['bg_light'])],
+    for variant in ('', 'Workspace.', 'Inspector.'):
+        style.configure(variant + 'TNotebook', background=c['bg_dark'],
+                        borderwidth=0, tabmargins=(0, 0, 0, 0))
+        style.configure(variant + 'TNotebook.Tab', background=c['bg_medium'],
+                        foreground=c['text_muted'], padding=(16, 10),
+                        font=FONTS['body'], borderwidth=0, focuscolor=c['accent'])
+        style.map(variant + 'TNotebook.Tab',
+                  background=[('selected', c['bg_light']), ('active', c['panel_header'])],
+                  foreground=[('selected', c['accent']), ('active', c['text_light'])])
+    style.configure('Workspace.TNotebook.Tab', padding=(24, 12), font=FONTS['heading'])
+    style.configure('Inspector.TNotebook.Tab', padding=(12, 9))
+
+    for variant in ('', 'Model.', 'Options.', 'Preview.', 'Masks.', 'Training.'):
+        style.configure(variant + 'TLabelframe', background=c['bg_medium'],
+                        bordercolor=c['border'], borderwidth=1, relief='solid')
+        style.configure(variant + 'TLabelframe.Label', background=c['bg_medium'],
+                        foreground=c['text_light'], font=FONTS['heading'])
+
+    for name, bg, fg, pad, font in (
+        ('TButton', c['bg_light'], c['text_light'], (12, 7), FONTS['body']),
+        ('Accent.TButton', c['accent'], c['on_accent'], (18, 9), FONTS['heading']),
+        ('Secondary.TButton', c['bg_medium'], c['text_muted'], (10, 7), FONTS['body']),
+        ('Compact.TButton', c['bg_light'], c['text_light'], (6, 4), FONTS['small']),
+        ('Icon.TButton', c['bg_light'], c['text_light'], (8, 6), FONTS['body']),
+        ('Danger.TButton', c['bg_light'], c['error'], (12, 7), FONTS['body']),
+        ('Toolbutton', c['bg_medium'], c['text_light'], (10, 7), FONTS['body']),
+    ):
+        style.configure(name, background=bg, foreground=fg, padding=pad,
+                        font=font, relief='flat', borderwidth=0,
+                        focuscolor=c['accent'], anchor='center')
+        style.map(name,
+                  background=[('disabled', c['panel_header']),
+                              ('pressed', c['accent_active'] if name == 'Accent.TButton' else c['selection']),
+                              ('selected', c['selection']),
+                              ('active', c['accent_hover'] if name == 'Accent.TButton' else c['border'])],
+                  foreground=[('disabled', c['text_muted']),
+                              ('selected', c['accent'])])
+    style.configure('Icon.TButton', width=3)
+    style.configure('Compact.TButton', width=0)
+    style.configure('TMenubutton', background=c['bg_light'], foreground=c['text_light'],
+                    arrowcolor=c['text_muted'], padding=(12, 9), borderwidth=0)
+    style.map('TMenubutton', background=[('active', c['border'])])
+
+    for widget in ('TEntry', 'TCombobox', 'TSpinbox'):
+        style.configure(widget, fieldbackground=c['bg_pale'], background=c['bg_light'],
+                        foreground=c['text_light'], insertcolor=c['text_light'],
+                        bordercolor=c['border'], arrowcolor=c['text_muted'],
+                        padding=5, selectbackground=c['selection'],
+                        selectforeground=c['text_light'], borderwidth=1)
+        style.map(widget, fieldbackground=[('readonly', c['bg_pale']),
+                                           ('disabled', c['bg_medium'])],
+                  foreground=[('disabled', c['text_muted'])],
+                  bordercolor=[('focus', c['accent'])])
+    style.configure('TScale', background=c['bg_medium'], troughcolor=c['bg_pale'],
+                    sliderthickness=14, borderwidth=0)
+    style.configure('TScrollbar', background=c['bg_light'], troughcolor=c['bg_medium'],
+                    bordercolor=c['bg_medium'], arrowcolor=c['text_muted'],
+                    arrowsize=11, width=11, relief='flat')
+    style.map('TScrollbar', background=[('active', c['border'])])
+    style.configure('TProgressbar', background=c['accent'], troughcolor=c['bg_pale'],
+                    borderwidth=0, thickness=5)
+    style.configure('Treeview', background=c['bg_pale'], foreground=c['text_light'],
+                    fieldbackground=c['bg_pale'], borderwidth=0, rowheight=32)
+    style.configure('Treeview.Heading', background=c['panel_header'],
+                    foreground=c['text_muted'], font=FONTS['small'], padding=8)
+    style.map('Treeview', background=[('selected', c['selection'])],
               foreground=[('selected', c['text_light'])])
-
-    # ── LabelFrames — slate panels, green border on left edge ────────────────
-    style.configure('TLabelframe',
-                    background=c['bg_medium'],
-                    bordercolor=c['border'],
-                    relief='flat')
-    style.configure('TLabelframe.Label',
-                    background=c['bg_medium'],
-                    foreground=c['accent'],        # green section title
-                    font=('Helvetica', 10, 'bold'))
-
-    # All named panel variants — same slate bg, green titles
-    for name in ('Model', 'Options', 'Preview'):
-        style.configure(f'{name}.TLabelframe',
-                        background=c['bg_medium'],
-                        bordercolor=c['border'],
-                        relief='flat')
-        style.configure(f'{name}.TLabelframe.Label',
-                        background=c['bg_medium'],
-                        foreground=c['accent'],
-                        font=('Helvetica', 10, 'bold'))
-
-    # Masks panel — slightly lighter slate so it reads as a distinct zone
-    style.configure('Masks.TLabelframe',
-                    background=c['bg_light'],
-                    bordercolor=c['border'],
-                    relief='flat')
-    style.configure('Masks.TLabelframe.Label',
-                    background=c['bg_light'],
-                    foreground=c['accent'],
-                    font=('Helvetica', 10, 'bold'))
-
-    # Training panel — same slate as medium panels
-    style.configure('Training.TLabelframe',
-                    background=c['bg_medium'],
-                    bordercolor=c['border'],
-                    relief='flat')
-    style.configure('Training.TLabelframe.Label',
-                    background=c['bg_medium'],
-                    foreground=c['accent'],
-                    font=('Helvetica', 10, 'bold'))
-
-    # ── Buttons ───────────────────────────────────────────────────────────────
-    # Default — slate background, plain text; green only on hover
-    style.configure('TButton',
-                    background=c['bg_light'],
-                    foreground=c['text_light'],
-                    borderwidth=0,
-                    focuscolor=c['accent'],
-                    padding=(10, 5),
-                    font=('Helvetica', 10),
-                    relief='flat')
-    style.map('TButton',
-              background=[('active', c['accent']),
-                          ('pressed', c['accent_active'])],
-              foreground=[('active', c['text_dark']),
-                          ('pressed', c['text_dark'])])
-
-    # Accent — solid green, used for primary actions (Load Model, Segment)
-    style.configure('Accent.TButton',
-                    background=c['accent'],
-                    foreground=c['text_dark'],
-                    borderwidth=0,
-                    focuscolor=c['accent_hover'],
-                    padding=(12, 7),
-                    font=('Helvetica', 10, 'bold'),
-                    relief='flat')
-    style.map('Accent.TButton',
-              background=[('active', c['accent_hover']),
-                          ('pressed', c['accent_active'])],
-              foreground=[('active', c['text_dark'])])
-
-    # Secondary — very subtle, for non-critical actions
-    style.configure('Secondary.TButton',
-                    background=c['bg_medium'],
-                    foreground=c['text_muted'],
-                    borderwidth=0,
-                    padding=(9, 4),
-                    font=('Helvetica', 10),
-                    relief='flat')
-    style.map('Secondary.TButton',
-              background=[('active', c['bg_light'])],
-              foreground=[('active', c['text_light'])])
-
-    # Icon — small toolbar buttons (mask panel)
-    style.configure('Icon.TButton',
-                    background=c['bg_light'],
-                    foreground=c['text_light'],
-                    borderwidth=0,
-                    font=('Helvetica', 12),
-                    padding=(6, 4),
-                    width=3,
-                    relief='flat')
-    style.map('Icon.TButton',
-              background=[('active', c['accent'])],
-              foreground=[('active', c['text_dark'])])
-
-    # Danger — red for destructive actions
-    style.configure('Danger.TButton',
-                    background=c['error'],
-                    foreground=c['text_light'],
-                    borderwidth=0,
-                    padding=(10, 5),
-                    font=('Helvetica', 10),
-                    relief='flat')
-    style.map('Danger.TButton',
-              background=[('active', '#c62828')],
-              foreground=[('active', c['text_light'])])
-
-    # ── Input widgets — cool near-white fields, dark text ─────────────────────
-    style.configure('TEntry',
-                    fieldbackground=c['bg_pale'],
-                    foreground=c['text_dark'],
-                    insertcolor=c['text_dark'],
-                    bordercolor=c['border'],
-                    font=('Helvetica', 10))
-    style.configure('TCombobox',
-                    fieldbackground=c['bg_pale'],
-                    background=c['bg_pale'],
-                    foreground=c['text_dark'],
-                    bordercolor=c['border'],
-                    font=('Helvetica', 10))
-    style.configure('TSpinbox',
-                    fieldbackground=c['bg_pale'],
-                    foreground=c['text_dark'],
-                    bordercolor=c['border'],
-                    font=('Helvetica', 10))
-
-    # ── Sliders & scrollbars ──────────────────────────────────────────────────
-    style.configure('TScale',
-                    background=c['bg_medium'],
-                    troughcolor=c['bg_dark'],
-                    sliderthickness=14)
-    style.map('TScale',
-              troughcolor=[('active', c['accent'])])
-
-    style.configure('TScrollbar',
-                    background=c['bg_light'],
-                    troughcolor=c['bg_dark'],
-                    bordercolor=c['bg_medium'],
-                    arrowcolor=c['text_muted'],
-                    relief='flat')
-    style.map('TScrollbar',
-              background=[('active', c['accent'])])
-
-    # ── Progressbar ──────────────────────────────────────────────────────────
-    style.configure('TProgressbar',
-                    background=c['accent'],
-                    troughcolor=c['bg_dark'],
-                    bordercolor=c['border'])
-
-    # ── Treeview ─────────────────────────────────────────────────────────────
-    style.configure('Treeview',
-                    background=c['bg_medium'],
-                    foreground=c['text_light'],
-                    fieldbackground=c['bg_medium'],
-                    bordercolor=c['border'],
-                    rowheight=26,
-                    font=('Helvetica', 10))
-    style.configure('Treeview.Heading',
-                    background=c['bg_light'],
-                    foreground=c['text_muted'],
-                    font=('Helvetica', 10, 'bold'),
-                    relief='flat')
-    style.map('Treeview',
-              background=[('selected', c['accent'])],
-              foreground=[('selected', c['text_dark'])])
 
 
 # =============================================================================
@@ -313,9 +184,9 @@ class ToolTip:
         self._after_id = None
         self.alpha = 0.0
 
-        widget.bind("<Enter>",       self._schedule)
-        widget.bind("<Leave>",       self._hide)
-        widget.bind("<ButtonPress>", self._hide)
+        widget.bind("<Enter>",       self._schedule, add="+")
+        widget.bind("<Leave>",       self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
 
     # ── Scheduling ────────────────────────────────────────────────────────────
 

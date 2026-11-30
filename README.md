@@ -5,19 +5,768 @@ Interactive plant image segmentation and phenotype-focused model training.
 This project provides a desktop GUI app for:
 
 - Loading SAM2 checkpoints/bundles and segmenting plant images
+- Optional YOLO instance segmentation, with explicit model downloads and separate settings
 - Training custom segmentation models (no SAM needed at inference)
 - Browsing image folders and running `Segment` / `Segment ALL`
 - Saving selected masks, batch outputs, and converted formats
-- Leaf shape completion model training (occlusion-aware)
+- Interactive leaf shape completion and mask-only completion model training
+- Automatic mask-based phenotype tables, color/shape traits, scale calibration, and CSV export
 
 ## Main App
 
-- Entry point: `plant_segmenter.py`
-- Run:
+- Current entry point: `app/plant_segmenter.py`
+- Run from the project root, with your Python environment activated:
 
 ```bash
-python plant_segmenter.py
+python app/plant_segmenter.py
 ```
+
+The root-level `plant_segmenter.py` is the older single-file implementation.
+Use the modular app in `app/` for current development. See
+[the app guide](app/README.md) for the module map and portable batch-results workflow.
+
+## Phenotyping Workspace
+
+The desktop interface is organized like an image editor, with the scientific
+image at the center rather than underneath a long list of training controls.
+
+- **Segmentation:** settings on the left, image canvas in the center, region inspector on the right. Drag the dividers to adjust panel widths.
+- **Model training:** label examples, configure custom segmentation training, and inspect the run log without shrinking the segmentation canvas.
+- **Leaf completion:** fit and refine a shape for a selected mask. Select the mask in Segmentation before switching here.
+- **Leaf unfolding:** select leaf-part masks in Segmentation, then preview and adjust a mirrored folded part.
+
+Within Segmentation, **Setup** contains model loading, image input, and the
+selected backend's parameters; **Adjust** contains image enhancements; **Export** contains
+measurement choices, saving, batch tools, and settings files. The right-hand
+inspector has separate **Regions**, **Color filter**, **Traits**, and **ROIs** tabs.
+
+The header keeps **Open image**, **Open folder**, **Segment**, and **Export**
+within reach. The canvas includes zoom/crop/pick controls, original/overlay
+views, document dimensions, and a zoom readout. **Focus canvas** temporarily
+hides both side panels; **Show panels** restores them. Select a region to see
+its pixel area and bounding box in the inspector. Multi-selection reports a
+summed area, which can double-count overlapping pixels.
+
+Open **Quick guide** in the footer (or press **F1**) for a workflow map and
+shortcuts. **Ctrl+1/2/3/4** switches workspaces. Advanced adjustments and
+inference/cleanup settings can be expanded when needed; collapsing them does
+not reset or disable their settings.
+
+### UI Change Log - 2026-11-29
+
+Saved locally in stages; **no commit or push was made** for this redesign.
+
+1. **Visual foundation:** neutral graphite surfaces, botanical accent, consistent fields/buttons/selection states, and readable locally available fonts. No new runtime dependencies.
+2. **Workspace layout:** four full-height workspaces, a larger dedicated canvas, tabbed settings, a separate region inspector, and persistent header actions.
+3. **Interaction polish:** labelled mask editing tools, wrapping control rows for narrow panels, focus mode, empty-state guidance, region statistics, document/zoom information, and a quick guide. Transparency now uses a quiet square checkerboard instead of diagonal bands. Shape previews center and scale with their actual panels. Fixed overlapping training controls and let the threshold widget reach the existing 0.99 default.
+4. **Verification:** added 15 Tk regression checks for navigation, small-window layout, selection, preview, delete/undo, matching mask/crop export dimensions, and training-launch wiring. Tests use synthetic images/masks and do not train models. Fixed a missing `subprocess` import and made the custom trainer path relative to the app source, not the launch directory.
+
+The segmentation algorithms, model architectures, checkpoint formats, and
+measurement/export algorithms were not redesigned. This UI pass does not
+establish model accuracy. Automated UI checks passed in the existing macOS
+Conda environment; fresh-install testing, screenshot-based visual review, and
+Windows/Linux verification were not performed.
+
+See [the checkpoint and handoff log](docs/UI_REDESIGN.md) to resume work in a
+new session. Run the focused UI checks from the project root with:
+
+```bash
+python -m unittest discover -s tests -p 'test_workspace_ui.py' -v
+```
+
+These tests need the app dependencies and a graphical Tk session; they skip
+when those are unavailable.
+
+## Folder Segmentation and Paired Mask Export
+
+1. **Open folder**, choose/load **SAM2**, **Custom**, or **YOLO**, and check its settings.
+2. Under the left **Export** tab, click **Segment folder** and choose an output root.
+3. Confirm the run. Each successful image is saved automatically as it finishes; a separate **Batch results** save is no longer required.
+4. Watch the progress window for image counts and a **live preview of each completed image** with mask outlines and measurement overlays. **Stop after current image** finishes and saves that image, then stops safely.
+5. To continue later, open the original input folder, load the same model/settings, click **Segment folder**, and choose the **same output root**. Verified finished images are skipped automatically, including images with zero detected regions.
+
+Folder inference runs in a background worker for SAM2, Custom, and YOLO, so the
+progress window remains responsive. Stop is cooperative: it does not kill an
+active inference call or leave its export half-written. Per-image masks, CSVs,
+annotated PNGs, and the batch checkpoint save after each completed image. The
+combined CSV is rebuilt at normal completion or a safe stop; during a run,
+the index marks it pending (an existing combined CSV can still describe the
+previous run).
+
+**Live folder preview:** the progress window displays the latest saved
+`<image>_annotated.png`, including gold mask boundaries, green PCA length axes,
+blue width axes, and the measurement legend (length, width, area, orientation).
+Labels follow the **Labels** setting captured at run start; physical units
+follow that image's applied calibration. It previews all exported regions,
+independent of the main canvas's selection/overlay switches. Use **+ / -**
+to enlarge/shrink, the scrollbars to pan, and **Fit** to see the whole report.
+The preview updates for new, reused, and repaired images, and remains visible
+when stopped or finished. **Previous / Next** or the **Completed images**
+dropdown lets you review any earlier result while segmentation keeps running.
+The dropdown fills as results finish, with numbered filenames, status, and
+region counts; numbered entries distinguish identical filenames from different
+sources. It includes saved, reused, repaired, and explicitly marked failed
+attempts. It is disabled until the first result is available.
+Use **Search** next to the dropdown to filter filenames by case-insensitive
+substring (for example, `maize` matches `maize_A.png` and `maize_B.png`).
+**Clear** restores the full list. Searching does not change the displayed image,
+zoom, or Live/Reviewing mode. New results are checked against the active filter.
+No matches disables the dropdown with an explicit message; if your displayed
+image is outside the filter, the preview stays visible and the dropdown says
+so. Previous/Next and Live still navigate the complete history, not just matches.
+Manual navigation pins the selected
+image (including its zoom/pan); new results do not interrupt your review. The
+position indicator shows **Reviewing** and updates as more results finish.
+Click **Live / Latest** to jump to the newest result and follow future results
+automatically again. Even Next at the newest image stays in Reviewing mode
+until you choose Live. Choosing the newest dropdown entry also stays in
+Reviewing mode until you click Live. Dropdown selection stays synchronized
+with Previous/Next and Live; new results do not change a pinned selection.
+Navigation also works after stopping or finishing.
+
+This is a read-only, downsampled display of the saved report, not another
+segmentation pass. It does not move your editing canvas to a different image,
+change masks/measurements, or reduce saved report resolution. Failed source
+images have their own explicit error card, avoiding stale results; failures do
+not interrupt a pinned review. History contains completed results/error cards
+from this run in completion order, including reused and repaired images. Only
+lightweight report paths/metadata are kept for older entries, with thumbnails
+loaded asynchronously on demand. Closing/restarting the progress window resets
+its in-memory history; the per-image reports remain on disk.
+Missing/unreadable previews are explicitly reported without failing otherwise
+saved masks/CSVs or breaking stop/resume.
+
+Resume checks source bytes, loaded model identity, inference settings, and
+saved-file checksums rather than just filenames. Changed images/model settings
+are processed into new image folders; earlier outputs remain untouched. Changes
+only to calibration, measurement flags, report labels, or crop/export settings
+rebuild exports from valid saved masks **without rerunning segmentation**.
+Missing/corrupt derived reports are repaired the same way. Older outputs without
+resume metadata require explicit confirmation before their masks can be reused.
+See [safe stop/resume details](docs/FOLDER_EXPORTS.md#progress-safe-stop-and-resume).
+
+```text
+chosen_output/
+  batch_results.json
+  phenotypes_combined.csv         all saved regions, one row per mask
+  leaf_01/
+    leaf_01.image.png             original RGB analysis canvas
+    leaf_01.segmented.png         model-input/processing preview
+    leaf_01_annotated.png         automatic measurement overlay report
+    leaf_01_0001.mask.png         full-image white-on-black binary mask
+    leaf_01_0001.mask.crop.png    padded cropped binary mask
+    leaf_01_0001.crop.png         matching transparent RGBA segment
+    leaf_01_0002.mask.png
+    leaf_01_0002.mask.crop.png
+    leaf_01_0002.crop.png
+    mask_manifest.csv
+    leaf_01.mask_bundle.json
+    leaf_01_phenotypes.csv        this image's region measurements
+  leaf_02/
+    ...
+```
+
+**Both binary masks are always saved**, including individual/selected exports.
+The full mask has exactly the saved `image.png` canvas dimensions. The cropped
+mask and RGBA segment use identical crop coordinates/dimensions, with **8 px
+padding** by default, clipped at image edges. Change **Padding (px)** under
+Export (0 gives a tight crop). Binary masks preserve holes, fragments and all
+foreground pixels; halo erosion/feathering/closing affects the visual RGBA
+segment only. Use binary masks, not softened alpha, for quantitative analysis.
+If rotation was applied, the reference is the rotated analysis canvas, not
+unrotated input-file coordinates; no inverse mapping is guessed.
+
+**Naming is shared across individual, selected, folder, and phenotype-table
+exports:** `<image>_<region number padded to 4 digits>`. Mask-list row 0 maps
+to `_0001`; selecting row 5 alone still exports `_0006`, not `_0001`. CSVs
+include both zero-based `segment_idx` and the filename `segment_id`. This is
+a mask-row identifier, not biological tracking; deleting/reordering masks or
+loading only a subset can change row-based numbers. Original source names
+are retained when loading portable bundles, avoiding `leaf.image.image` names.
+
+Individual **Selected masks / All masks / Phenotype tables** also create an
+image-named folder inside the chosen root. Phenotype tables, when requested,
+are stored there alongside the masks. Same-stem inputs such as `leaf.png`
+and `leaf.jpg` get separate `leaf__png` / `leaf__jpg` directories; remaining
+collisions get a source-path suffix. Existing folders are never silently
+replaced: newly generated image folders get `__002` etc. **Segment folder**
+resumes in the chosen root; previous index/combined-table snapshots are kept as
+`*.previous_001.*`, etc. Explicit cached **Batch results** re-export still
+creates a fresh `batch_export` subfolder when that root already has a batch
+index/table. The completion dialog reports the exact output directory.
+
+Images with zero detections still get an image/bundle folder with an empty
+mask list. Failed images are listed in the index/dialog, not exported using
+old cached predictions. Complete per-image folders are published only after
+all their files save successfully. **Load batch results** opens the output
+root; portable JSON/CSV store relative file paths. Legacy tight-crop bundles
+remain readable, and new padded crops can be reconstructed using `crop_bbox`.
+The **Batch results** button remains available to export valid cached results
+again. No model accuracy is implied by successful export.
+
+### Automatic Folder Phenotype CSVs
+
+**Segment folder** automatically writes `<image>_phenotypes.csv` in each
+image folder and **`phenotypes_combined.csv`** at the run's output root. The
+same tables are included when re-exporting **Batch results**; no extra button
+or checkbox is required. Each row is one **segmentation mask region**, not
+an image-level average or a guaranteed biological leaf.
+
+The tables use the canonical phenotype engine and the measurement groups
+selected under **Export > Measurements**. Groups and **applied** per-image
+or explicitly shared folder calibration are captured when the run starts.
+Calibrated images get mm/mm^2 fields; uncalibrated images keep pixel values
+and blank unavailable physical fields in the combined CSV. Typing a scale
+without applying it does not calibrate the export.
+
+Rows include source image/name, `image_folder`, `segment_idx`, `segment_id`,
+matching `Segment`, mask/crop filenames, model provenance, method version,
+applied scale and QC flags. Resolve a file from the combined table as
+`output_root / image_folder / mask_png` (or `mask_crop_png` / `crop_png`).
+Use **`image_folder` + `segment_id`** as the within-run join key: different
+input extensions can legitimately share a source stem/segment prefix.
+
+An image with zero detections gets a **header-only** phenotype CSV, with no
+fake zero-valued organ row. Failed image exports are excluded from the
+combined table and listed in `batch_results.json`. Measurement failures keep
+an identifiable `qc_flags=measurement_error` row with an explanation and
+blank unavailable traits; review QC before downstream analysis. If writing
+the combined file fails, per-image tables remain intact and the index/dialog
+report the failure explicitly. The combined CSV is assembled with a streaming
+header-union merge, not by retaining all image rows in memory.
+
+These tables measure segmentation regions. Native manually drawn curves,
+angles and named ROIs remain in their separate **Export ROI CSV** workflow.
+
+### Automatic Annotated Folder Images
+
+**Segment folder** also saves **`<image>_annotated.png`** inside every
+successful image folder; cached **Batch results** re-exports include it too.
+The report shows the mask outlines, PCA length/width axes, area and
+orientation, using the same geometry definitions and per-image calibration
+as the phenotype table. Estimated shapes and ambiguous orientations remain
+explicitly marked. These four geometry annotations are drawn even if those
+CSV measurement groups were not selected.
+
+No canvas overlay toggle needs to be on. Batch reports show **all exported
+regions**, ignoring the current image's Selected regions scope. **Show labels**
+(under Export > Measurements > Measurement overlays, or Labels in Traits)
+is captured at run start: enabled adds region IDs and a readable measurement
+side panel; disabled exports only outlines/axes at the original image size.
+With labels enabled, the source image stays native-resolution at the top
+left, but the report canvas grows to include the side panel.
+
+Reports use original RGB, never the enhanced preview or crop. The raw
+`.image.png`, masks and CSV values are unchanged. **Annotated PNGs are
+presentation images, not aligned training inputs or binary masks.** Pair
+the raw `.image.png` with full masks, or the RGBA crop with its matching
+cropped mask, rather than substituting the labelled report.
+
+Zero detections still produce a report; with labels enabled its legend says
+No regions detected. CSV measurement-error regions get a QC warning card
+instead of numeric labels. If rendering/saving the annotated PNG alone fails,
+valid masks and CSVs are kept; the batch index/completion dialog records the
+missing report and error rather than claiming success. Report paths and label
+settings are recorded in the portable image bundle and batch index.
+
+See [folder export checkpoints and verification](docs/FOLDER_EXPORTS.md).
+The original paired-mask checkpoint passed 162 tests, and the phenotype CSV
+checkpoint passed 178. The annotated-image checkpoint passed 192; the progress,
+safe-stop and resume follow-up brings the complete suite to **220 passing
+tests**, including 28 new resume/stop/integrity checks. Changes include the
+shared background folder scheduler, GUI-free inference snapshots, versioned
+completion proofs, same-root recovery, output locking, and export-only repairs.
+Tests use real Tk commands/file roundtrips and mocked model inference;
+no model training or accuracy validation is implied. Nothing is committed.
+The live-preview follow-up adds a bounded report-thumbnail loader and a
+read-only, zoomable viewer inside the progress window; checkpoint and resume
+formats are unchanged. That checkpoint passed **232 tests**, including
+12 new preview regressions, and `git diff --check` passes.
+See [the preview work log](docs/FOLDER_EXPORTS.md#live-completed-image-previews)
+for implementation and verification details.
+The Previous/Next follow-up adds pinned review, a position/mode indicator,
+Live / Latest, and an independent bounded report reader. It changes neither
+saved result formats nor segmentation/resume fingerprints. The complete suite
+at that checkpoint passed **245 tests**, including 13 new history/navigation regressions;
+`git diff --check` passes. Nothing is staged or committed.
+The completed-image dropdown follow-up adds direct indexed jumps using the same
+asynchronous history reader and pinned selection, without changing inference,
+saved artifacts, or resume behavior. See the dropdown checkpoint in the
+[folder export work log](docs/FOLDER_EXPORTS.md#completed-image-dropdown).
+The full suite passed **252 tests on recheck**, including 7 new dropdown
+regressions. An initial native-GUI run hit window mapping/destruction failures
+in existing tests; the isolated checks and full rerun passed without disabling
+tests. Inference remains mocked. `git diff --check` passes; nothing is committed.
+
+### Filename Search and Local Checkpoint
+
+Added a filename-only Search field and Clear button to the completed-image
+dropdown. Filtered choices map to their original history entries, so choosing
+the first match cannot accidentally load a different image. Pinned review,
+Live updates, and safe stop/resume are unchanged. Three focused GUI examples
+passed: mixed-case matching/clear, a filtered jump to the third image, and a
+no-match filter receiving a new matching result during segmentation. Inference
+was mocked; no full-suite rerun was performed for this small follow-up. Earlier
+test totals above are historical checkpoints, not a new full-suite result.
+
+This checkpoint includes the accumulated app, documentation, tests, and
+dependency lists in a user-authorized local commit. Earlier "not committed"
+notes describe those earlier checkpoints. Commit identity for this checkpoint:
+`nirwan1265 <tandukar.nirwan@gmail.com>`; it is not a GitHub push or account login.
+Unrelated research notes/outputs are outside the app commit.
+
+**File-size policy:** commit files must be **strictly below 25,000,000 bytes**
+(decimal 25 MB, also below 25 MiB). New model checkpoints, the current large TIFFs,
+and the oversized Keynote file are ignored and remain local. OS metadata,
+generated Python bytecode, local environments and generated auricle exports
+are ignored; previously tracked metadata/bytecode are removed from Git's index
+only, not deleted locally. Existing small tracked assets (including older
+already-tracked model files) are preserved; ignore rules do not untrack them.
+Gitignore cannot express a file-size condition, so every staged blob is checked
+before this commit; future large files need their own ignore rule or a separate
+data/model distribution route. No history rewrite or remote push is included.
+
+## Phenotype Measurements
+
+After segmentation or loading/editing masks, the app automatically measures
+the current mask regions in the background. It works with SAM2, YOLO, and
+custom segmentation; no new model training is required for these measurements.
+
+1. Select a region, then click **Inspect measured traits** or open the right-hand **Traits** tab.
+2. Open the left dock's **Export** tab, then **Open phenotype table** for all regions. Selecting a table row selects that mask and exposes every trait in Traits.
+3. Use **Export image phenotypes CSV** or **Export cached folder phenotypes CSV** for analysis in R, Python, Excel, or a downstream genetics workflow. Folder export also reads unvisited saved batch bundles; it does not segment unprocessed images automatically.
+4. The existing header **Export > Masks and phenotype tables** also uses the same measurement engine and provides individual and joint-summary CSV files alongside masks.
+
+| Group | Examples |
+| --- | --- |
+| Size | Pixel area, straight PCA length/breadth, transverse breadth, minimum-area calipers, maximum Feret diameter, image-axis bounding width/height. |
+| Shape | Perimeter, hull area, solidity, extent, circularity, eccentricity, aspect ratio, equivalent diameter, centroid, orientation. |
+| Color | Original-tissue RGB/HSV statistics, floating-point Lab L*/a*/b*, circular hue mean, RGB greenness proxies. |
+| Quality/provenance | Components, holes, border contact, angular-outline review, estimated geometry, observed/predicted areas, source image, mask row, model/class/score, method version. |
+
+### Measurement Overlays and Annotated Images
+
+After segmentation, open **Export > Measurements > Measurement overlays**
+and enable **Show measurement overlays**. Quick **Measurements / Labels**
+switches are also available in the right-hand **Traits** tab.
+
+- Gold outlines show the mask boundary, green lines show **PCA length**, and blue lines show **PCA width**. Labels show region ID, length, width, area, and orientation.
+- **Show labels** hides/shows the text without hiding outlines or measurement axes. Turn off **Show measurement overlays** to hide everything from the canvas.
+- Choose **All regions** or **Selected regions** to control both the canvas and annotated export. Region IDs match the current zero-based mask list, not persistent biological IDs.
+- Labels use **mm / mm^2** only after applying calibration; otherwise they use **px / px^2**. Changes to masks or calibration refresh annotations automatically.
+- Orientation follows the phenotype table: **0 degrees is image-right; positive angles are clockwise**. The axis is undirected, not a leaf-tip direction. Near-round masks are marked **ambiguous**. Length/width are straight PCA projection spans, not curved midrib length or local blade width.
+- Completed/inferred shapes are marked **ESTIMATED**, not presented as observed tissue. Every mask row is included in All regions; remove unwanted background/duplicate masks before reporting.
+
+Click **Export annotated image...** for **PNG** (recommended, lossless) or
+JPEG. The export uses the original RGB image and current masks, not a screen
+capture, crop preview, or enhanced image. It honors scope and the Labels
+setting even if canvas overlays are disabled. With labels enabled, a readable
+legend/measurement rail is added to the right; the source image retains its
+native resolution at the top left. Without labels, export dimensions match
+the original image and only outlines/axes are drawn. Padding in labelled
+reports is for presentation, not additional specimen area.
+
+These are separate presentation images, **not analysis masks**. The source
+RGB, binary masks, and numerical measurement definitions are unchanged;
+export refuses to overwrite the source image. Preview annotations are
+suppressed on unaligned crop/custom views and during ruler calibration.
+With overlays enabled, selecting a mask keeps the full image visible so its
+measurements remain aligned. For crowded scenes, use Selected regions.
+
+### Native Curved Ruler, Angles, and Named ROIs
+
+No ImageJ/Fiji installation, Java, or loaded AI model is required. Open an
+image, then use **Curved ruler**, **Angle**, or **Named ROIs** above the canvas.
+The right-hand **ROIs** tab contains drawing and management controls.
+
+1. **Curved ruler:** click points along a leaf/stalk, or hold and drag to trace freehand. Choose **Finish** or press **Enter**. **Undo point** removes the last vertex; **Esc / Cancel** discards only the unfinished trace. Length is the sum of the traced straight segments, not the endpoint chord or an automatically inferred midrib.
+2. **Angle:** click **endpoint, corner/vertex, endpoint**. The second point is the corner; the third saves a 0-180 degree angle with a visual arc. This is a manually defined angle, distinct from a mask's PCA orientation.
+3. **Polygon ROI:** in **ROIs**, click **Polygon**, mark its border, then **Finish** to close it. Self-crossing/degenerate borders are rejected. Area counts foreground pixels in the rasterized polygon, not analytic polygon area.
+4. **Mask ROI:** select one or more masks in **Regions**, switch to **ROIs**, and choose **From masks**. This creates independent named snapshots, preserving every fragment and hole. Completed masks retain the **ESTIMATED** flag. Later segmentation edits do not change those snapshots.
+
+Enter an optional **ROI name** while drawing, or select a row and **Rename**
+afterwards. Names are unique per image; stable ROI IDs survive renames and
+JSON reloads. Select rows to highlight them, **Delete** unwanted ROIs, and
+use **Undo ROI edit** for additions, renames, deletions, and imports. This
+history is separate from segmentation-mask Undo. **Show ROIs / Labels**
+control canvas visibility without deleting measurements.
+
+Curved lengths use **mm** only after applying the existing ruler calibration;
+otherwise they use **px**. Areas similarly use mm^2 or px^2; angles stay in
+degrees. Calibration changes update displayed/CSV measurements without moving
+the drawn points. Zoom, pan, Fit, and window resize do not change geometry.
+
+**Save JSON** explicitly saves this image's named ROIs for a future session.
+**Load JSON** validates the complete file before replacing current ROIs, asks
+before replacement, and allows **Undo ROI edit** afterwards. The native file
+stores points/exact mask runs, names, IDs, and an RGB image fingerprint. It is
+not an ImageJ `.roi`/`.zip` file. Imports require matching image dimensions and
+pixels; renamed/moved copies are accepted if their decoded RGB is identical.
+Saved calibration is informational and is **not automatically applied**.
+**Export ROI CSV** writes all current-image manual ROI measurements separately
+from the segmentation phenotype CSV.
+
+ROIs remain in memory per image/frame during the session, but are **not
+automatically saved**. Cropping, rotating, or changing the working image uses
+a separate frame; old ROIs are not silently stretched or rotated onto it.
+Switching tools or showing a different preview cancels unfinished drawings.
+Use **Named ROIs** or select an ROI row to return to the full image. Source
+images and segmentation masks are never modified by these tools.
+
+These are manually traced **2D projected measurements**, not automatic
+anatomical landmarks or 3D measurements. The existing annotated-mask PNG/JPEG
+export remains a segmentation report; native manual ROIs are persisted in
+their own JSON and measured in their own CSV. See
+[the native ROI implementation log](docs/NATIVE_ROI_TOOLS.md).
+
+### Pixels Versus Millimeters
+
+Measurements default to **pixels / pixels squared**, not invented physical
+units. To calibrate against a ruler in your image:
+
+1. Open the image and click **Scale** in the canvas toolbar (or **Export > Measurements > Draw ruler line**).
+2. Drag along a known ruler length, or click its two endpoints. The tool shows the full image and pixel distance; zoom/Fit remain available. Press **Esc** to cancel.
+3. Enter the reference length in **mm**, check the calculated **px/mm**, and click **Apply calibration**.
+
+This works before or after segmentation and updates millimeter and
+square-millimeter traits automatically. The line uses original-image pixels,
+so zooming, panning, and window resizing do not change its measured length.
+Cancel, invalid values, or a changed image leave the previous calibration
+untouched. Annotations do not alter the source image or masks.
+
+Alternatively, enter **Scale (px/mm)** manually under **Export > Measurements**
+and click **Apply**. For example, 150 pixels across a known 10 mm reference
+means **15 px/mm**. Length divides by 15; area divides by 15 squared.
+Blank + Apply returns that image to pixels.
+
+A scale is image-specific for the current session unless you explicitly
+enable and confirm **Use scale for this folder**. Only do that for a shared
+imaging scale and specimen plane; explicit per-image overrides take precedence.
+Calibration factors are included in CSV files. Reapply/verify them in a new
+session or after changing image resolution/camera geometry.
+Use a long ruler reference at the same specimen plane; this isotropic scale
+does not correct perspective or lens distortion.
+
+**These are 2D projected traits.** Bounding-box height is not true plant
+height. A single image does not provide tissue thickness, 3D surface area,
+volume, mass, or pigment concentration. PCA length is a straight span, not
+curved midrib length. Color and greenness proxies depend on illumination and
+camera settings; they are not NDVI or chemical assays.
+
+### Measurement Integrity
+
+- Analysis uses the original image and aligned binary mask, not colored overlays or enhancement previews. Misaligned inputs get an explicit error, not a silently stretched mask.
+- Holes and every connected component are retained. Raw binary mask exports now preserve exact segmentation pixels; closing/erosion/feathering affect visualization RGBA crops only. Use binary masks, not cleaned/feathered alpha crops, for quantitative analysis.
+- Known inferred/completed pixels are excluded from color measurements. Geometry is labelled estimated. Portable bundles now preserve `geometry_source` and optional `.predicted.png` sidecars; keep those files with the bundle. Unknown observed color remains missing.
+- Older bundles may lack completion provenance. The app cannot identify previously invented tissue pixels from an unlabelled binary mask alone; review or regenerate those exports before using their colors.
+- One mask row is not necessarily one leaf or other organ. Remove background, duplicate, or unwanted masks before analysis. Joint summaries distinguish summed area from union area so overlaps are visible; dimensionless ratios are not meaninglessly summed.
+- QC flags are review cues, not automatic biological diagnoses. Perimeter/circularity and small/coarse outlines are particularly sensitive to segmentation and pixel resolution.
+
+### Phenotyping Change Log - 2026-11-29
+
+Saved in stages without commits or pushes. Replaced duplicate measurement
+paths with a common **version 2.0** engine; fixed clipped rotated dimensions,
+largest-fragment-only geometry, incorrect full-image extent, and inferred-color
+contamination. Added live Traits/table views, calibration, folder CSV export,
+QC/provenance, and pixel-preserving binary exports.
+
+**2026-11-30 update:** added non-destructive measurement axes/labels,
+All/Selected scope, automatic calibrated units, explicit estimated/ambiguous
+labels, and original-resolution PNG/JPEG annotated reports. Saved without
+staging, committing, or pushing. Implementation and verification checkpoints
+are recorded in `docs/PHENOTYPING.md`.
+
+**Native tools update (2026-11-30):** added a curved/polyline ruler, three-point
+angle with an arc, polygon/exact-mask named ROIs, rename/show/hide controls,
+independent ROI undo, explicit JSON save/load, and separate manual ROI CSV.
+The ROI inspector scrolls and uses compact wrapping controls on small windows.
+Latest complete suite: **137 tests passed**, including **26 native ROI tests**.
+No new dependencies, staging, commits, or pushes. See `docs/NATIVE_ROI_TOOLS.md`.
+
+Some corrected definitions change numerical results from older CSV exports.
+Retain `measurement_version` and regenerate datasets consistently rather than
+mixing old and new measurements. See [the full field definitions and checkpoint log](docs/PHENOTYPING.md).
+The auricle reference script informed this generic workflow; anatomy-specific
+tip/chord/depth traits and XLSX reporting are not added in this pass.
+
+Original phenotype checkpoint: **72 automated checks passed**, including 30 new geometry,
+color, calibration, QC, and phenotype UI/export tests plus the 42 existing
+checks. An existing saved auricle image/mask bundle was also measured as a
+smoke test without changing its files. This does not replace biological or
+physical-reference validation.
+
+## YOLO Segmentation
+
+Choose **YOLO** in the Setup model selector to use instance segmentation
+without loading SAM2. SAM2 and Custom model remain separate options: switching
+backends preserves their loaded models and parameter values. An explicit
+backend selection takes precedence over the older custom-model checkbox.
+
+### Install the Optional Runtime
+
+From the project root, in the same environment that launches the app:
+
+```bash
+python -m pip install -r requirements-yolo.txt
+python app/plant_segmenter.py
+```
+
+This adds Ultralytics 8.3+ (8.x) and enforces the project's PyTorch/Torchvision
+minimums. Installing packages can change their resolved versions; prefer the
+separate environment below if your current SAM2 installation must stay untouched.
+Ultralytics is no longer installed by the core
+`requirements.txt`. The app does not import Ultralytics or download YOLO
+weights at startup. SAM2/custom-model mode works without it.
+
+To avoid changing a working SAM2 environment, use a separate environment:
+
+```bash
+python3.11 -m venv .venv-yolo
+source .venv-yolo/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt -r requirements-yolo.txt
+python app/plant_segmenter.py
+```
+
+Tkinter must be available as described in Installation. SAM2 itself needs
+its separate installation only if you also want SAM2 in this environment.
+
+### Download or Load a Model
+
+1. Choose **YOLO** in **Setup > Model**.
+2. Choose a YOLO11 Nano/Small/Medium/Large/Extra large segmentation preset and download folder. Nano is the smallest starting option.
+3. Click **Download**. The app fetches that checkpoint from Ultralytics' official GitHub assets release, shows progress, and supports cancellation. Existing valid cached downloads are reused. Default folder: `~/.cache/plant-segmenter/yolo`.
+4. Click **Load model** after the download, or **Browse** for your own trusted segmentation `.pt` checkpoint and load it. Loading an existing file never implicitly downloads a missing model.
+5. Use **Classes** to inspect the loaded model's class IDs. Open an image and click **Segment**, or open the left dock's **Export** tab and click **Segment folder**.
+
+Use a segmentation checkpoint (`yolo11n-seg.pt`, for example), not a
+boxes-only detector. A custom segmentation checkpoint may simply be named
+`best.pt`; the app checks the loaded task rather than relying on the filename.
+Only load trusted weights, since PyTorch checkpoint loading can execute code.
+No images are uploaded to perform inference.
+
+### Independent Settings
+
+| Setting | Meaning |
+| --- | --- |
+| Confidence | Minimum object detection score; higher generally keeps fewer objects. |
+| NMS IoU | Duplicate suppression overlap threshold for NMS-based models such as YOLO11; not SAM2's predicted mask quality. End-to-end/NMS-free models may ignore it. |
+| Image size | Model input resolution, in multiples of 32; larger uses more compute/memory. |
+| Max objects | Maximum instances per image. |
+| Min area (px) | Minimum mask area in the original image's pixel coordinates. |
+| Device | CPU, supported Apple MPS, or NVIDIA CUDA/GPU index. |
+| Class IDs | Blank for all, or a comma-separated list such as `0,2,5`. |
+| High-resolution masks | Request masks on the original image canvas. Lower-resolution padded masks are unpadded and restored before use. |
+| Apply image adjustments | Off by default; explicitly enable to feed the adjusted image to YOLO. |
+
+Each detected instance becomes an individual mask, including instance zero.
+Masks use the shared inspector, selection, edit/combine/duplicate/delete,
+completion/unfolding, measurement, and export tools. **Refine** remains a
+SAM2-specific operation and requires explicitly selecting/loading SAM2.
+Disconnected pieces belonging to one YOLO instance are not split into new
+objects. Areas and bounds are calculated from its full-resolution mask.
+
+Class labels and scores appear in the inspector. Mask manifest CSV files add
+`model_source`, `class_id`, `class_name`, `confidence`, and `model_weights`;
+portable JSON bundles preserve the same provenance on reload. Existing
+measurement columns remain unchanged. Scores describe the original model
+prediction, not the accuracy of a subsequently edited/completed mask.
+
+Saving/loading settings preserves YOLO options and paths but never executes
+a checkpoint or initiates a download. **Segment folder** now saves each image
+automatically to the chosen output root, as well as caching results for review.
+Use **Export > Batch results** only to export cached results again.
+
+### What Pretrained Models Know
+
+The downloadable YOLO11 checkpoints are COCO-trained general-object models.
+They are **not trained to identify individual leaves, kernels, lesions, or
+your other user-defined phenotypes**. An empty prediction on a plant image
+does not necessarily indicate an integration error. Use SAM2/custom
+segmentation, or load an appropriately trained YOLO segmentation checkpoint.
+YOLO training/annotation export is not added by this integration, and normal
+instance segmentation does not reconstruct hidden leaf boundaries.
+See the [official YOLO11 model guide](https://docs.ultralytics.com/models/yolo11/)
+and [segmentation documentation](https://docs.ultralytics.com/tasks/segment/).
+
+### Troubleshooting and Licensing
+
+- **Optional runtime missing/too old:** install `requirements-yolo.txt` with the same interpreter used to launch the app. The GUI reports the dependency problem without disabling SAM2.
+- **`torchvision::nms` missing / incompatible C++ operators:** PyTorch and Torchvision must be a compatible pair in that environment. Use the [official PyTorch installation selector](https://pytorch.org/get-started/locally/) and [Torchvision compatibility table](https://github.com/pytorch/vision#installation). Prefer a separate environment rather than blindly upgrading the one running SAM2.
+- **No masks:** check the model's classes, class filter, confidence, and minimum area. A detection-only checkpoint is rejected rather than presented as segmentation.
+- **GPU failure/out of memory:** select CPU or reduce input size/model size. No silent switch to another backend occurs.
+- **Downloads:** require network access to GitHub; inference with local weights runs locally. Cancel/error handling removes the active partial download; a final checkpoint is installed only after a completed archive download.
+- **Licensing:** review Ultralytics' [AGPL-3.0 / Enterprise options](https://www.ultralytics.com/license) before distribution or commercial use. Adding this backend does not change this repository's license automatically.
+
+### YOLO Change Log - 2026-11-29
+
+Saved in four stages without commits or pushes: optional adapter/downloads;
+model/settings panel; single-image/folder and export integration; tests/docs.
+See [the YOLO checkpoint log](docs/YOLO_INTEGRATION.md) for the saved stages
+and exact verification results.
+
+Verification: **42 automated checks passed** across the workspace and YOLO
+adapter/UI. In an isolated macOS CPU environment, a real YOLO11 Nano model
+also produced six instances on Ultralytics' public sample image, both through
+the adapter and through the GUI's queued workflow. This is an integration
+smoke test, not a plant-phenotyping accuracy benchmark. GPU and other-platform
+tests were not performed; the existing SAM2 environment was not upgraded.
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py' -v
+```
+
+## Installation
+
+### 1. Choose Python and Open the Project
+
+Use Python 3.11 for the setup below. Python 3.9 cannot evaluate some of the
+type annotations used by the app. SAM2 requires Python 3.10 or newer,
+PyTorch 2.5.1 or newer, and torchvision 0.20.1 or newer; see the
+[official SAM2 installation instructions](https://github.com/facebookresearch/sam2#installation).
+
+On macOS with Homebrew, install Python and its matching Tk support if needed:
+
+```bash
+brew install python@3.11 python-tk@3.11
+```
+
+Open a terminal in your `Image-Segmentation` checkout. For a new checkout:
+
+```bash
+git clone https://github.com/nirwan1265/Image-Segmentation.git
+cd Image-Segmentation
+```
+
+### 2. Create an Environment and Install Dependencies
+
+Run these as separate commands from the project root:
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+Create the environment once. Activate it again in each new terminal before
+running the app or installing packages. Using `python -m pip` installs packages
+for the same Python interpreter that runs the app.
+
+`requirements.txt` includes the GUI/image-processing stack, PyTorch, training
+helpers, and experimental extras. Entries labelled optional in comments are
+still installed by `pip install -r requirements.txt`. Versions are not pinned,
+so this is not a locked, validated environment specification.
+
+Tkinter is supplied by your Python/system installation, not by pip. Check it with:
+
+```bash
+python -m tkinter
+```
+
+This should open a small test window. On Linux, install the Tk package matching
+your Python version if it is missing; running the desktop GUI also requires
+a graphical session.
+
+### 3. Install SAM2 Separately
+
+This step is needed for SAM2 mode, not for YOLO or custom-model inference.
+
+**Installing `requirements.txt` does not install the SAM2 implementation.**
+A checkpoint such as `sam2_bundle.pt` contains model data, not the Python
+`sam2` package.
+
+With the same environment still active, install Meta's implementation:
+
+```bash
+python -m pip install "git+https://github.com/facebookresearch/sam2.git"
+```
+
+On macOS or a CPU-only machine, you can skip the optional CUDA-extension build:
+
+```bash
+SAM2_BUILD_CUDA=0 python -m pip install "git+https://github.com/facebookresearch/sam2.git"
+```
+
+The CUDA extension supports some post-processing operations; skipping it may
+limit those operations. See [SAM2 installation troubleshooting](https://github.com/facebookresearch/sam2/blob/main/INSTALL.md).
+
+If you already maintain a SAM2 source checkout, install that instead:
+
+```bash
+python -m pip install -e /absolute/path/to/sam2
+```
+
+Keep that source folder when using an editable install. There is no need to
+copy SAM2 files into `app/`.
+
+Verify the imports from the Image-Segmentation project root, not from inside
+the SAM2 source folder:
+
+```bash
+python -c "import sys; print(sys.executable)"
+python -c "import numpy, torch; from sam2.build_sam import build_sam2; from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator; print('Imports OK')"
+python app/plant_segmenter.py
+```
+
+### 4. Load a Model
+
+- **SAM2:** Choose SAM2 mode and use **Load Bundle** with your bundle, or **Load Model** with a checkpoint and its matching configuration. Obtain standard checkpoints from [Meta's checkpoint links](https://github.com/facebookresearch/sam2#download-checkpoints). Large model files may need to be downloaded separately from this repository.
+- **Custom Model (no SAM):** Load a model trained with the app's custom segmentation workflow. SAM2 is not required for this mode's inference.
+- Choose CPU if no supported accelerator is available. CUDA requires an NVIDIA GPU; MPS is for supported Macs. Availability depends on your hardware and PyTorch installation.
+
+## Starting Again Later
+
+From the project root:
+
+```bash
+source .venv/bin/activate
+python app/plant_segmenter.py
+```
+
+You can also launch without activating:
+
+```bash
+./.venv/bin/python app/plant_segmenter.py
+```
+
+## Installation Troubleshooting
+
+### No Module Named `sam2` or `numpy`
+
+The package is missing from the Python environment running the app. Activate
+the environment and check:
+
+```bash
+python -c "import sys; print(sys.executable)"
+python -m pip --version
+python -m pip show numpy SAM-2
+```
+
+Install NumPy with `python -m pip install numpy`; install SAM2 using step 3.
+Do not mix packages installed under one interpreter with an app launched
+under another. `python` and `python3` can refer to different installations.
+
+### `.venv/bin/activate`: No Such File or Directory
+
+The activation path is relative to your current directory. Check from the
+project root:
+
+```bash
+pwd
+ls -ld .venv
+```
+
+If the environment exists there but you are in `app/`, use
+`source ../.venv/bin/activate`. If it does not exist, create it using step 2.
+Virtual environments are machine-specific and are normally not included in Git.
+
+### TypeError Involving `|` and `NoneType`
+
+Check `python --version`. An annotation such as `np.ndarray | None` needs
+Python 3.10 or newer unless annotation evaluation is postponed. Recreate your
+environment using Python 3.11 rather than the older Apple Command Line Tools
+Python. Upgrading pip does not upgrade Python.
 
 ## What The App Does
 
@@ -30,35 +779,37 @@ The GUI combines classic segmentation workflows with trainable modules:
 
 ## Model Panel
 
-The Model panel lets you choose between two segmentation modes:
+The Model panel lets you choose between three segmentation modes:
 
 - **SAM2:** Load a SAM2 checkpoint/bundle for general-purpose segmentation
+- **YOLO:** Download/load an instance-segmentation checkpoint and use its independent inference settings
 - **Custom Model:** Load a custom-trained lightweight model that doesn't require SAM
 
 ## Mask Editing Tools
 
 The Masks panel toolbar includes editing tools:
 
-- **🗑 Delete** - Remove selected masks
-- **✖ Clear** - Remove all masks
-- **🔗 Combine** - Merge selected masks into one
-- **🔍 Refine** - Re-segment within mask regions
-- **✏ Edit** - Edit mask boundary by dragging control points
+- **Delete** - Remove selected masks
+- **Clear all** - Remove all masks
+- **Combine** - Merge selected masks into one
+- **Refine** - Re-segment within mask regions
+- **Edit** - Edit mask boundary by dragging control points
+- **Duplicate** - Copy selected masks
 
 ### Edit Mask Boundary
 1. Select a single mask
-2. Click the ✏ button - opens boundary editor
+2. Click **Edit** to open the boundary editor
 3. **Drag points** to reshape the mask boundary
 4. **Add points**: Ctrl/Cmd+click OR toggle "➕ Add Point" button then click
 5. **Delete points**: Shift+click OR toggle "➖ Delete Point" button then click
 6. Click **Smooth** to smooth the contour
 7. Click **Apply** to save or **Cancel** to discard
 
-## Training Panel
+## Training And Shape Workspaces
 
-The Training panel has three tabs:
+Use the top workspace tabs to switch between these workflows:
 
-### Train Custom Model
+### Model Training
 
 Train a lightweight U-Net segmentation model using your own masks:
 
@@ -70,10 +821,10 @@ Train a lightweight U-Net segmentation model using your own masks:
 
 ### Leaf Completion
 
-Complete partial/occluded leaf masks using geometric shape fitting:
+Complete partial/occluded leaf masks using interactive shape templates:
 
 1. Select a mask from the mask list
-2. Click "Preview" to see the fitted shape (ellipse/oval)
+2. Pick a template from the Geometric or Crop Species gallery and click "Preview"
 3. Adjust the shape using:
    - **Size**: `+`/`−` buttons to grow/shrink by 5%
    - **Position**: Drag on the preview to reposition
@@ -83,18 +834,20 @@ Complete partial/occluded leaf masks using geometric shape fitting:
 5. Click "Update" to apply the completed shape to the mask
 6. Or click "Cancel" to discard changes
 
-The geometric approach uses OpenCV's `cv2.fitEllipse()` to fit an ellipse to the mask contour, then allows manual refinement with the contour editor for precise control.
+This workflow fits a chosen shape and allows manual boundary refinement. It
+is distinct from the learned mask-to-mask completion CLI described below;
+a fitted template is not evidence that a hidden biological boundary has been recovered.
 
 ### Leaf Unfolding
 
-Unfold folded leaves by rotating mask segments:
+Approximate unfolded leaves by mirroring a selected folded part across a fold line:
 
 1. Select 2+ masks in the mask list (parts of a folded leaf)
-2. Click "Preview Selected" to see the masks combined
-3. Select which mask to rotate using the radio buttons
+2. Click "Preview Unfolding"
+3. Select which mask represents the folded flap
 4. Adjust using:
    - **Rotation**: `↶`/`↷` buttons (5° steps) or quick buttons (90°, 180°, -90°)
-   - **Pivot point**: Auto (junction between masks) or mask center
+   - **Fold line**: Automatically estimated from the junction between masks, with angle/position adjustment
    - **Position**: Drag on the preview to reposition
    - **Zoom**: `+`/`−` buttons to zoom preview
 5. Click "Update" to merge into a single unfolded mask
@@ -102,10 +855,15 @@ Unfold folded leaves by rotating mask segments:
 
 ## Training Scripts
 
-These scripts are launched internally by `plant_segmenter.py`:
+The modular app's supporting files live in `app/`:
 
-- `tip_segmenter_trainer.py` + `tip_segmenter_model.py` — Custom model training + inference
-- `mask_completion.py` — Shape completion training + inference
+- `app/gui_app.py` - Main GUI and event handlers
+- `app/sam2_utils.py` - SAM2 loading, bundles, and configuration helpers
+- `app/tip_segmenter_trainer.py` + `app/tip_segmenter_model.py` - Custom segmentation training and inference
+- `app/mask_completion.py` - Mask-only U-Net training, testing, and inference
+- `app/tab_train.py`, `app/tab_leaf_completion.py`, `app/tab_leaf_unfolding.py` - Workflow panels
+- `app/image_processing.py`, `app/mask_utils.py`, `app/phenotyping.py` - Image processing, mask operations, and phenotype export
+- `app/color_filter.py` + `app/app_visuals.py` - Color filtering and GUI styling
 
 ---
 
@@ -113,14 +871,14 @@ These scripts are launched internally by `plant_segmenter.py`:
 
 **Goal:** Predict the full leaf shape from a partial/occluded leaf mask using ML.
 
-**Script:** `mask_completion.py`
+**Script:** `app/mask_completion.py`
 
 > **Note:** The GUI now uses geometric shape fitting (ellipse) for leaf completion, which is faster and more interactive. The ML-based approach below is still available as a CLI tool for batch processing or cases where geometric fitting isn't sufficient.
 
 ### How It Works
 
 ```
-Complete leaf mask → Synthetic occlusion (15-50% removed) → Partial mask
+Complete leaf mask → Synthetic occlusion → Partial mask
                                     ↓
                             U-Net learns to predict
                                     ↓
@@ -128,6 +886,12 @@ Complete leaf mask → Synthetic occlusion (15-50% removed) → Partial mask
 ```
 
 The model is a simple U-Net that takes a binary mask as input and outputs the completed binary mask. No RGB needed - just mask to mask.
+
+By default, augmentation overlays other leaf masks to remove part of the input;
+the target remains the complete mask. Use `--occlusion-min`,
+`--occlusion-max`, and `--num-overlays` to configure it. The
+`--no-leaf-occlusion` flag switches to the older edge/rectangle/ellipse approach.
+Use at least two complete masks for leaf-on-leaf augmentation.
 
 ### Data Setup
 
@@ -143,33 +907,39 @@ Mask naming: `ara2012_plant001_mask_crop_2.png`
 ### Training
 
 ```bash
-python mask_completion.py train \
+python app/mask_completion.py train \
     --masks /path/to/complete_mask \
     --output mask_completion.pth \
-    --device mps \
+    --device cpu \
+    --occlusion-min 0.15 \
+    --occlusion-max 0.30 \
+    --num-overlays 1 \
     --steps 2000
 ```
 
 ### Testing (with synthetic occlusion)
 
 ```bash
-python mask_completion.py test \
+python app/mask_completion.py test \
     --model mask_completion.pth \
-    --masks /path/to/complete_mask \
+    --masks /path/to/held_out_complete_masks \
     --output ./test_results \
     --num 6 \
-    --occlusion 0.3
+    --device cpu
 ```
 
-Output shows: Original → Occluded → Predicted → Ground Truth → Difference
+The test command writes a visual comparison and reports overlap scores on
+synthetically occluded masks. Use held-out leaves, preferably from plants
+not used for training, rather than testing on the training folder.
 
 ### Inference (on real incomplete masks)
 
 ```bash
-python mask_completion.py infer \
+python app/mask_completion.py infer \
     --model mask_completion.pth \
     --mask /path/to/partial_mask.png \
-    --output completed.png
+    --output completed.png \
+    --device cpu
 ```
 
 ### Extract Boundary
@@ -183,16 +953,20 @@ contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 boundary = contours[0]  # Leaf outline points
 ```
 
-### Results
+Use `--device mps` or `--device cuda` instead when supported. Run
+`python app/mask_completion.py train --help` for all training options.
 
-- IoU: 96-99% on synthetic occlusion test
-- Trained on 46 complete Arabidopsis leaf masks
-- Model file: `mask_completion.pth`
+Predicted hidden regions are estimates, not observed tissue. Validate on
+held-out data and realistic occlusions before using completed shapes for
+biological measurements. Synthetic preview scores alone do not establish
+real-world accuracy.
 
 ---
 
 ## Notes
 
 - Legacy GUI variants were moved to `old_models/`.
-- Main development target is now `plant_segmenter.py`.
-- Old leaf completion attempts (`leaf_completion_v2.py`, `leaf_completion_v3.py`) used RGB+mask input - didn't work well. The mask-only approach (`mask_completion.py`) works better.
+- Main development target is `app/plant_segmenter.py` and its supporting modules.
+- Root-level scripts include older implementations and experiments; do not assume they behave identically to the modular app.
+- Images and binary masks used together must share the same pixel coordinates and dimensions. Crop both using the same bounding box; do not resize a full-image mask onto an unrelated cropped image.
+- Installation commands and dependency versions should be checked for your operating system; a clean-install compatibility matrix is not yet provided.

@@ -13,6 +13,7 @@ Public function:
 
 import tkinter as tk
 from tkinter import ttk
+from workspace_ui import Disclosure, FlowRow
 
 
 def build(app, tab):
@@ -22,8 +23,8 @@ def build(app, tab):
     ttk.Label(
         tab,
         text=(
-            "Train a custom segmentation model (no SAM needed at inference).\n"
-            "Collect masks, train the model, then use it directly for segmentation."
+            "Train the custom U-Net phenotype segmenter (no SAM needed at inference).\n"
+            "This is not a YOLO trainer. Load externally trained YOLO segmentation weights in Setup."
         ),
         wraplength=700, justify="left",
     ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
@@ -46,8 +47,8 @@ def build(app, tab):
 
     # ── Action toolbar ────────────────────────────────────────────────────────
     r += 1
-    tbar = ttk.Frame(tab)
-    tbar.grid(row=r, column=0, columnspan=3, sticky="w", pady=(2, 4))
+    tbar = FlowRow(tab)
+    tbar.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(8, 12))
     ttk.Button(tbar, text="Add selected masks as target",
                command=app._add_current_to_target).pack(side="left")
     ttk.Button(tbar, text="Mark image as NO target",
@@ -56,7 +57,7 @@ def build(app, tab):
                command=app._open_target_root).pack(side="left", padx=(8, 0))
     ttk.Button(tbar, text="Scan dataset",
                command=app._scan_target_dataset).pack(side="left", padx=(8, 0))
-    ttk.Button(tbar, text="Clear dataset",
+    ttk.Button(tbar, text="Clear dataset", style="Danger.TButton",
                command=app._clear_target_set).pack(side="left", padx=(8, 0))
 
     # ── Training hyperparameters grid ─────────────────────────────────────────
@@ -102,29 +103,30 @@ def build(app, tab):
         row=3, column=4, sticky="w", padx=(6, 0))
     ttk.Checkbutton(grid1, text="Allow empty (no-target) images",
                     variable=app.target_allow_empty_var).grid(
-        row=3, column=2, columnspan=2, sticky="w", padx=4)
+        row=4, column=1, columnspan=3, sticky="w", padx=4, pady=(6, 4))
     grid1.grid_columnconfigure(1, weight=1)
 
     # ── Train / Load buttons ──────────────────────────────────────────────────
     r += 1
-    tbar2 = ttk.Frame(tab)
-    tbar2.grid(row=r, column=0, columnspan=3, sticky="w", pady=(4, 0))
-    ttk.Button(tbar2, text="Train Model",
+    tbar2 = FlowRow(tab)
+    tbar2.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(12, 12))
+    ttk.Button(tbar2, text="Train Model", style="Accent.TButton",
                command=app._launch_target_training).pack(side="left")
     ttk.Button(tbar2, text="Load Model",
                command=app._load_target_model).pack(side="left", padx=(8, 0))
 
     # ── Inference Settings ────────────────────────────────────────────────────
     r += 1
-    tipf = ttk.LabelFrame(tab, text=" Inference Settings ", padding=8)
-    tipf.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(8, 4))
+    app._inference_settings = Disclosure(tab, "Inference and background cleanup settings")
+    app._inference_settings.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(8, 4))
+    tipf = app._inference_settings.body
 
     ttk.Checkbutton(tipf, text="Use custom model for segmentation (no SAM)",
-                    variable=app.target_use_tipseg).grid(
+                    variable=app.target_use_tipseg, command=app._custom_backend_toggle).grid(
         row=0, column=0, columnspan=4, sticky="w")
 
     ttk.Label(tipf, text="Threshold").grid(row=1, column=0, sticky="e", pady=(4, 0))
-    ttk.Spinbox(tipf, from_=0.05, to=0.95, increment=0.05,
+    ttk.Spinbox(tipf, from_=0.05, to=0.99, increment=0.01,
                 textvariable=app.target_tipseg_thresh, width=6).grid(
         row=1, column=1, sticky="w", pady=(4, 0))
     ttk.Label(tipf, text="Min area (px)").grid(
@@ -150,7 +152,7 @@ def build(app, tab):
         row=4, column=3, sticky="w", pady=(4, 0))
     ttk.Checkbutton(tipf, text="Color-guided scan (faster)",
                     variable=app.tipseg_color_guided).grid(
-        row=5, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
     ttk.Label(tipf, text="Color area min").grid(
         row=5, column=2, sticky="e", padx=(16, 4), pady=(4, 0))
     ttk.Spinbox(tipf, from_=0, to=50000, increment=50,

@@ -17,6 +17,7 @@ Public API (unchanged — gui_app.py needs no changes):
 
 import tkinter as tk
 from tkinter import ttk
+from workspace_ui import FlowRow
 import numpy as np
 import cv2
 
@@ -110,12 +111,12 @@ def _build_panel(app, parent) -> None:
     outer.pack(fill="both", expand=True, padx=4, pady=4)
 
     # ── Row 0: eyedropper + reset ─────────────────────────────────────────────
-    row0 = tk.Frame(outer, bg=c["bg_medium"])
+    row0 = FlowRow(outer)
     row0.pack(fill="x", pady=(0, 6))
 
-    ttk.Button(row0, text="⛏ Pick from image",
+    ttk.Button(row0, text="Pick from image",
                command=lambda: _enter_pick_mode(app)).pack(side="left")
-    ttk.Button(row0, text="✖ Clear all",
+    ttk.Button(row0, text="Clear colors",
                command=lambda: _clear_all_selections(app)).pack(
         side="left", padx=(8, 0))
 
@@ -142,7 +143,7 @@ def _build_panel(app, parent) -> None:
     app._cf_picker.pack(fill="x", expand=True)
 
     # Axis labels
-    label_row = tk.Frame(outer, bg=c["bg_medium"])
+    label_row = FlowRow(outer)
     label_row.pack(fill="x")
     tk.Label(label_row, text="0°", bg=c["bg_medium"],
              fg=c["text_muted"], font=("Helvetica", 7)).pack(side="left")
@@ -165,7 +166,7 @@ def _build_panel(app, parent) -> None:
     app._cf_picker.bind("<ButtonRelease-1>",  lambda e: _drag_end(app, e))
 
     # ── Row 2: Value (brightness) range ──────────────────────────────────────
-    vrow = tk.Frame(outer, bg=c["bg_medium"])
+    vrow = FlowRow(outer)
     vrow.pack(fill="x", pady=(6, 2))
     tk.Label(vrow, text="Brightness (V):", bg=c["bg_medium"],
              fg=c["text_light"], font=("Helvetica", 9)).pack(side="left")
@@ -205,7 +206,7 @@ def _build_panel(app, parent) -> None:
     _rebuild_chips(app)
 
     # ── Row 4: Mode ───────────────────────────────────────────────────────────
-    row4 = tk.Frame(outer, bg=c["bg_medium"])
+    row4 = FlowRow(outer)
     row4.pack(fill="x", pady=(0, 4))
     tk.Label(row4, text="Action:", bg=c["bg_medium"],
              fg=c["text_light"], font=("Helvetica", 9)).pack(side="left")
@@ -216,14 +217,14 @@ def _build_panel(app, parent) -> None:
                     variable=app._cf_mode, value="keep").pack(side="left")
 
     # ── Row 5: Action buttons ─────────────────────────────────────────────────
-    row5 = tk.Frame(outer, bg=c["bg_medium"])
+    row5 = FlowRow(outer)
     row5.pack(fill="x", pady=(4, 0))
-    ttk.Button(row5, text="👁 Preview",
+    ttk.Button(row5, text="Preview",
                command=lambda: _refresh_preview(app)).pack(side="left")
-    ttk.Button(row5, text="✓ Apply",
+    ttk.Button(row5, text="Apply",
                command=lambda: _apply_filter(app),
                style="Accent.TButton").pack(side="left", padx=(8, 0))
-    ttk.Button(row5, text="✗ Clear highlights",
+    ttk.Button(row5, text="Clear highlights",
                command=lambda: _clear_highlights(app)).pack(
         side="left", padx=(8, 0))
 
@@ -420,7 +421,7 @@ def _rebuild_chips(app) -> None:
 
     for i, sel in enumerate(app._cf_selections):
         chip = tk.Frame(app._cf_chips_frame, bg=c["bg_medium"])
-        chip.pack(side="left", padx=(0, 6))
+        chip.pack(fill="x", pady=(0, 6))
 
         # Colour square
         sq = tk.Canvas(chip, width=CHIP_SIZE, height=CHIP_SIZE,
@@ -469,6 +470,10 @@ def _clear_all_selections(app) -> None:
 # =============================================================================
 
 def _enter_pick_mode(app) -> None:
+    if hasattr(app, 'roi_tools'):
+        app.roi_tools.cancel()
+    if hasattr(app, "scale_tool"):
+        app.scale_tool.cancel()
     app._color_pick_active = True
     app.canvas.configure(cursor="crosshair")
     app.canvas.bind("<ButtonPress-1>",

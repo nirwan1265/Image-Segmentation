@@ -26,6 +26,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import tempfile
 import threading
 import traceback
@@ -71,6 +72,16 @@ except Exception:
 
 # ── local modules ─────────────────────────────────────────────────────────────
 from app_visuals import COLORS, ICONS, apply_theme, ToolTip, AnimatedSpinner, status_color
+from workspace_ui import WorkspaceShell, ScrollRegion, FlowRow, Disclosure
+from yolo_panel import YoloPanel
+from phenotype_panel import PhenotypePanel
+from scale_tool import ScaleTool
+from measurement_overlay import MeasurementOverlay
+from roi_tools import NativeROITools
+from folder_exports import FolderExports
+import mask_exports
+from export_names import segment_name, image_name
+import phenotype_measurements as phenotype_metrics
 from image_processing import (
     ensure_uint8_rgb, rotate_left_90,
     preprocess_for_edges, enhance_leaf_edges_rgb, flatten_background_whiten,
@@ -112,6 +123,11 @@ class SegResult:
     img_color: np.ndarray
     img_seg: np.ndarray
     rotate_applied: bool
+    source_name: str | None = None
+
+
+MODEL_EXPORT_COLUMNS = ["model_source", "class_id", "class_name", "confidence", "model_weights",
+                        "geometry_source", "predicted_mask_png"]
 
 # ── GUI error helpers ──────────────────────────────────────────────────────────
 def _show_info(msg, title="Info"):
@@ -148,6 +164,7 @@ class LeafSegmenterGUI:
         self.sam2_model = None
         # --- crop tool state ---
         self._crop_mode = tk.BooleanVar(value=False)  # toolbar toggle
+        self._scale_mode = tk.BooleanVar(value=False)
         self._crop_canvas_id = None                   # rectangle overlay on canvas
         self._crop_start_canvas = None                # (x,y) canvas coords
         self._crop_rect_img = None                    # (x1,y1,x2,y2) in IMAGE pixels
@@ -167,7 +184,8 @@ class LeafSegmenterGUI:
 
         # save-mask sizing options
         self.save_mask_full = tk.BooleanVar(value=True)
-        self.save_mask_crop = tk.BooleanVar(value=False)
+        self.save_mask_crop = tk.BooleanVar(value=True)
+        self.save_crop_padding = tk.IntVar(value=8)
 
         self.img_orig = None             # unmodified RGB image as loaded
         self.rot_angle = tk.DoubleVar(value=0.0)   # degrees, CCW positive
@@ -188,50 +206,10 @@ class LeafSegmenterGUI:
         self._last_pick_cycle_idx = 0
         self._busy_win = None                          # simple modal busy indicator
 
-        # --- NEW LAYOUT: Resizable main + training, status bar at bottom ---
-        root.grid_columnconfigure(0, weight=1)
-        root.grid_rowconfigure(0, weight=1)     # main paned window expands
-        root.grid_rowconfigure(1, weight=0)     # status bar fixed
-
-        self.main_paned = ttk.PanedWindow(root, orient="vertical")
-        self.main_paned.grid(row=0, column=0, sticky="nsew")
-
-        main_top = ttk.Frame(self.main_paned)
-        self.main_paned.add(main_top, weight=3)
-
-        # Configure main_top grid (left + right) - approximately 35% / 65% split
-        main_top.grid_columnconfigure(0, weight=35, minsize=480)  # left panel ~35%
-        main_top.grid_columnconfigure(1, weight=65)  # right panel ~65%
-        main_top.grid_rowconfigure(0, weight=1)
-
-        # ═══════════════════════════════════════════════════════════════════════
-        # LEFT PANEL: Scrollable container for all controls
-        # ═══════════════════════════════════════════════════════════════════════
-        left_container = ttk.Frame(main_top)
-        left_container.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=6)
-
-        # Canvas + Scrollbar for scrolling
-        self._left_canvas = tk.Canvas(left_container, width=480, highlightthickness=0,
-                                      bg=self.colors['bg_dark'])
-        self._left_scrollbar = ttk.Scrollbar(left_container, orient="vertical", command=self._left_canvas.yview)
-        self._left_canvas.configure(yscrollcommand=self._left_scrollbar.set)
-
-        self._left_scrollbar.pack(side="right", fill="y")
-        self._left_canvas.pack(side="left", fill="both", expand=True)
-
-        # Frame inside canvas to hold all controls (scrollable)
-        self.left_panel = ttk.Frame(self._left_canvas)
-        self._left_canvas_window = self._left_canvas.create_window((0, 0), window=self.left_panel, anchor="nw")
-
-        # Update scroll region when content changes
-        def _on_left_configure(e):
-            self._left_canvas.configure(scrollregion=self._left_canvas.bbox("all"))
-        self.left_panel.bind("<Configure>", _on_left_configure)
-
-        # Make canvas resize with container width
-        def _on_canvas_configure(e):
-            self._left_canvas.itemconfig(self._left_canvas_window, width=e.width)
-        self._left_canvas.bind("<Configure>", _on_canvas_configure)
+        # The workspace owns layout; scientific controls retain their callbacks.
+        self.workspace = WorkspaceShell(self)
+        self.left_panel = self.workspace.setup
+        self.main_paned = self.workspace.columns
 
         # ── Global scroll router ─────────────────────────────────────────────
         # One bind_all handler catches every scroll event in the app and
@@ -299,86 +277,19 @@ class LeafSegmenterGUI:
         self._undo_stack: list = []
         self._undo_max: int = 50
 
-        # ═══════════════════════════════════════════════════════════════════════
-        # RIGHT PANEL: scrollable canvas + vertical PanedWindow with 3 panes:
-        #   1. Preview   (draggable)
-        #   2. Masks     (draggable)
-        #   3. Color Filter (draggable)
-        # A scrollbar on the right lets you reach all three even at small sizes.
-        # ═══════════════════════════════════════════════════════════════════════
-
-        # Container holds [canvas | scrollbar] side by side
-        _rc = tk.Frame(main_top, bg=self.colors["bg_dark"])
-        _rc.grid(row=0, column=1, sticky="nsew", padx=(4, 8), pady=6)
-        _rc.grid_rowconfigure(0, weight=1)
-        _rc.grid_columnconfigure(0, weight=1)
-        _rc.grid_columnconfigure(1, weight=0)
-
-        # The canvas is what scrolls
-        self._right_scroll_canvas = tk.Canvas(
-            _rc, highlightthickness=0, bg=self.colors["bg_dark"])
-        self._right_scrollbar = ttk.Scrollbar(
-            _rc, orient="vertical",
-            command=self._right_scroll_canvas.yview)
-        self._right_scroll_canvas.configure(
-            yscrollcommand=self._right_scrollbar.set)
-        self._right_scroll_canvas.grid(row=0, column=0, sticky="nsew")
-        self._right_scrollbar.grid(row=0, column=1, sticky="ns")
-
-        # Inner frame inside the canvas — the PanedWindow lives here
-        self._right_inner = ttk.Frame(self._right_scroll_canvas)
-        self._right_win_id = self._right_scroll_canvas.create_window(
-            (0, 0), window=self._right_inner, anchor="nw")
-
-        # Keep inner frame width = canvas width
-        def _rc_resize(e):
-            self._right_scroll_canvas.itemconfig(
-                self._right_win_id, width=e.width)
-        self._right_scroll_canvas.bind("<Configure>", _rc_resize)
-
-        # Update scroll region whenever inner frame changes size
-        def _rc_inner_configure(e):
-            self._right_scroll_canvas.configure(
-                scrollregion=self._right_scroll_canvas.bbox("all"))
-        self._right_inner.bind("<Configure>", _rc_inner_configure)
-
-        # PanedWindow with 3 draggable panes
-        self.right_panel = ttk.PanedWindow(self._right_inner, orient="vertical")
-        self.right_panel.pack(fill="both", expand=True)
-
-        # Model type selection variables (must be defined before make_model_frame)
         self.model_type_var = tk.StringVar(value="sam2")
         self.tip_model_path_var = tk.StringVar(value="")
+        self.yolo = YoloPanel(self, SegResult)
 
-        # Build the frames
-        self.make_model_frame(self.left_panel)
+        self.make_model_frame(self.workspace.setup)
         self._on_model_type_change()
-        self.make_options_frame(self.left_panel)
-        self.make_preview_frame(self.right_panel)
-        self.make_masks_frame(self.right_panel)
-
-        # ── Color Filter — third pane (draggable like the others) ─────────────
-        self._cf_pane = ttk.LabelFrame(
-            self.right_panel,
-            text="  🎨 Color Filter  ",
-            padding=(6, 4))
-        self.right_panel.add(self._cf_pane, weight=1)
+        self.make_options_frame(self.workspace.setup)
+        self.yolo.build_parameters(self.workspace.setup)
+        self._on_model_type_change()
+        self.make_preview_frame(self.workspace.canvas_host)
+        self.make_masks_frame(self.workspace.layers_host)
+        self._cf_pane = self.workspace.filter_host
         color_filter.attach(self, self._cf_pane)
-
-        # Give each pane a sensible default height after first layout
-        def _set_initial_sash(*_):
-            try:
-                total = self._right_scroll_canvas.winfo_height()
-                if total < 100:
-                    total = 700
-                # Preview gets ~50%, Masks ~30%, Color Filter ~20%
-                self.right_panel.sashpos(0, int(total * 0.50))
-                self.right_panel.sashpos(1, int(total * 0.80))
-            except Exception:
-                pass
-        self.root.after(200, _set_initial_sash)
-
-        # Bind scrolling to all left panel children (must be done after frames are built)
         self._bind_left_scroll()
 
         # click-to-pick editing state
@@ -391,6 +302,7 @@ class LeafSegmenterGUI:
         self.batch_images: list[str] = []
         self.batch_idx: int = -1
         self._batch_mask_cache = {}  # img_path -> SegResult
+        self._batch_bundle_paths = {}  # img_path -> completed portable bundle
         self._batch_out_dir = None
 
         # UI vars for the Shape Completion tab (mask → mask completion)
@@ -467,8 +379,7 @@ class LeafSegmenterGUI:
         self._sam_weights_tag = "(none)"
 
         # Build the training panel (resizable)
-        train_frame = self.make_training_frame(self.main_paned)
-        self.main_paned.add(train_frame, weight=1)
+        self.make_training_frame(self.workspace.train_page)
 
         # ═══════════════════════════════════════════════════════════════════════
         # STATUS BAR - Bottom of the window
@@ -477,6 +388,11 @@ class LeafSegmenterGUI:
 
         # Initialize the animated spinner
         self._spinner = AnimatedSpinner(root)
+        self.phenotypes = PhenotypePanel(self)
+        self.scale_tool = ScaleTool(self)
+        self.measurement_overlay = MeasurementOverlay(self)
+        self.roi_tools = NativeROITools(self)
+        self.folder_exports = FolderExports(self)
 
         # click-to-pick editing state
         self._edit_mode = tk.StringVar(value="none")  # 'none' | 'deselect' | 'select'
@@ -486,7 +402,7 @@ class LeafSegmenterGUI:
         self._bind_global_shortcuts()
 
         # Show welcome message after a short delay (so widgets are rendered)
-        self.root.after(500, lambda: self.set_status("Welcome! Load a SAM2 model and open an image to begin.", "info"))
+        self.root.after(500, lambda: self.set_status("Open an image, choose your model, then Segment. Shape tools have their own workspaces.", "info"))
 
     # ---- Frames ----
     def _add_left_pane(self, parent, widget, weight=1, fill="x", expand=False):
@@ -505,12 +421,14 @@ class LeafSegmenterGUI:
         # ═══════════════════════════════════════════════════════════════════
         # Model Type Selection
         # ═══════════════════════════════════════════════════════════════════
-        type_row = ttk.Frame(f)
+        type_row = FlowRow(f)
         type_row.pack(fill="x", pady=(0, 8))
-        ttk.Label(type_row, text="Mode:", width=12).pack(side="left")
+        ttk.Label(type_row, text="Mode:", width=6).pack(side="left")
         ttk.Radiobutton(type_row, text="SAM2", variable=self.model_type_var, value="sam2",
                         command=self._on_model_type_change).pack(side="left")
-        ttk.Radiobutton(type_row, text="Custom Model (no SAM)", variable=self.model_type_var, value="tip",
+        ttk.Radiobutton(type_row, text="YOLO", variable=self.model_type_var, value="yolo",
+                        command=self._on_model_type_change).pack(side="left", padx=(8, 0))
+        ttk.Radiobutton(type_row, text="Custom model", variable=self.model_type_var, value="tip",
                         command=self._on_model_type_change).pack(side="left", padx=(12, 0))
 
         # ═══════════════════════════════════════════════════════════════════
@@ -520,20 +438,20 @@ class LeafSegmenterGUI:
         self.sam2_frame.pack(fill="x")
 
         # Row 0: Checkpoint
-        row0 = ttk.Frame(self.sam2_frame)
+        row0 = FlowRow(self.sam2_frame)
         row0.pack(fill="x", pady=3)
-        ttk.Label(row0, text="Checkpoint:", width=12).pack(side="left")
-        self.e_ckpt = ttk.Entry(row0, width=38)
+        ttk.Label(row0, text="Checkpoint:", width=9).pack(side="left")
+        self.e_ckpt = ttk.Entry(row0, width=18)
         self.e_ckpt.pack(side="left", fill="x", expand=True, padx=(0, 6))
         btn_ckpt = ttk.Button(row0, text="…", width=3, command=self.pick_ckpt, style='Icon.TButton')
         btn_ckpt.pack(side="left")
         ToolTip(btn_ckpt, "Browse for SAM2 checkpoint file (.pt)")
 
         # Row 1: Config
-        row1 = ttk.Frame(self.sam2_frame)
+        row1 = FlowRow(self.sam2_frame)
         row1.pack(fill="x", pady=3)
-        ttk.Label(row1, text="Config:", width=12).pack(side="left")
-        self.e_cfg = ttk.Entry(row1, width=38)
+        ttk.Label(row1, text="Config:", width=9).pack(side="left")
+        self.e_cfg = ttk.Entry(row1, width=18)
         self.e_cfg.insert(0, "sam2.1_hiera_l")
         self.e_cfg.pack(side="left", fill="x", expand=True, padx=(0, 6))
         btn_cfg = ttk.Button(row1, text="…", width=3, command=self.pick_cfg, style='Icon.TButton')
@@ -541,7 +459,7 @@ class LeafSegmenterGUI:
         ToolTip(btn_cfg, "Browse for SAM2 config YAML file")
 
         # Row 2: Device + postprocessing
-        row2 = ttk.Frame(self.sam2_frame)
+        row2 = FlowRow(self.sam2_frame)
         row2.pack(fill="x", pady=3)
         lbl_dev = ttk.Label(row2, text="Device:", width=12)
         lbl_dev.pack(side="left")
@@ -555,12 +473,12 @@ class LeafSegmenterGUI:
         ToolTip(chk, "Apply SAM2 postprocessing to masks")
 
         # Row 3: Load buttons
-        row3 = ttk.Frame(self.sam2_frame)
+        row3 = FlowRow(self.sam2_frame)
         row3.pack(fill="x", pady=(10, 4))
-        btn_load = ttk.Button(row3, text="⬆ Load Model", command=self.load_model, style='Accent.TButton')
+        btn_load = ttk.Button(row3, text="Load checkpoint", command=self.load_model)
         btn_load.pack(side="left", padx=(0, 8))
         ToolTip(btn_load, "Load SAM2 model from checkpoint and config")
-        btn_bundle = ttk.Button(row3, text="📦 Load Bundle…", command=self.load_bundle, style='Accent.TButton')
+        btn_bundle = ttk.Button(row3, text="Load bundle", command=self.load_bundle)
         btn_bundle.pack(side="left")
         ToolTip(btn_bundle, "Load a pre-packaged SAM2 bundle (.pt file with embedded config)")
 
@@ -571,41 +489,42 @@ class LeafSegmenterGUI:
         # Initially hidden - will be shown when tip model is selected
 
         # Row 0: Model path
-        tip_row0 = ttk.Frame(self.tip_frame)
+        tip_row0 = FlowRow(self.tip_frame)
         tip_row0.pack(fill="x", pady=3)
-        ttk.Label(tip_row0, text="Model file:", width=12).pack(side="left")
-        self.e_tip_model = ttk.Entry(tip_row0, textvariable=self.tip_model_path_var, width=38)
+        ttk.Label(tip_row0, text="Model file:", width=9).pack(side="left")
+        self.e_tip_model = ttk.Entry(tip_row0, textvariable=self.tip_model_path_var, width=18)
         self.e_tip_model.pack(side="left", fill="x", expand=True, padx=(0, 6))
         btn_tip = ttk.Button(tip_row0, text="…", width=3, command=self._browse_tip_model, style='Icon.TButton')
         btn_tip.pack(side="left")
         ToolTip(btn_tip, "Browse for tip model (.pth)")
 
         # Row 1: Device
-        tip_row1 = ttk.Frame(self.tip_frame)
+        tip_row1 = FlowRow(self.tip_frame)
         tip_row1.pack(fill="x", pady=3)
-        ttk.Label(tip_row1, text="Device:", width=12).pack(side="left")
+        ttk.Label(tip_row1, text="Device:", width=9).pack(side="left")
         self.e_tip_dev = ttk.Entry(tip_row1, width=8)
         self.e_tip_dev.insert(0, "mps")
         self.e_tip_dev.pack(side="left")
         ToolTip(self.e_tip_dev, "Device to run model on (cpu, cuda, mps)")
 
         # Row 2: Load button
-        tip_row2 = ttk.Frame(self.tip_frame)
+        tip_row2 = FlowRow(self.tip_frame)
         tip_row2.pack(fill="x", pady=(10, 4))
-        btn_load_tip = ttk.Button(tip_row2, text="⬆ Load Custom Model", command=self._load_tip_model_main, style='Accent.TButton')
+        btn_load_tip = ttk.Button(tip_row2, text="Load custom model", command=self._load_tip_model_main, style='Accent.TButton')
         btn_load_tip.pack(side="left")
         ToolTip(btn_load_tip, "Load the tip segmentation model")
 
         # Status label
         self.tip_status_lbl = ttk.Label(self.tip_frame, text="No model loaded", anchor="w")
         self.tip_status_lbl.pack(fill="x", pady=(4, 0))
+        self.yolo.build_model_controls(f)
+        ttk.Button(f, text="Train a custom U-Net model >", style="Secondary.TButton",
+                   command=lambda: self.workspace.pages.select(self.workspace.train_page)).pack(fill="x", pady=(8, 0))
 
 
     def make_options_frame(self, parent):
         c = self.colors
-        # Create a scrollable container for all options
-        container = ttk.Frame(parent)
-        container.pack(fill="both", expand=True)
+        container = parent
 
         # ═══════════════════════════════════════════════════════════════════════
         # SECTION 1: Image Input
@@ -614,20 +533,20 @@ class LeafSegmenterGUI:
         self._add_left_pane(container, sec1, weight=1, fill="x", expand=False)
 
         # Open buttons row
-        btn_row = ttk.Frame(sec1)
+        btn_row = FlowRow(sec1)
         btn_row.pack(fill="x", pady=(0, 8))
-        btn_open = ttk.Button(btn_row, text="📂 Open Image…", command=self.open_image)
+        btn_open = ttk.Button(btn_row, text="Open image", command=self.open_image)
         btn_open.pack(side="left")
         ToolTip(btn_open, "Open a single image file (Ctrl+O)")
-        btn_folder = ttk.Button(btn_row, text="📁 Open Folder…", command=self.open_folder)
+        btn_folder = ttk.Button(btn_row, text="Open folder", command=self.open_folder)
         btn_folder.pack(side="left", padx=(8, 0))
         ToolTip(btn_folder, "Open a folder of images for batch processing")
 
         # Rotation control (compact horizontal layout)
-        rot_row = ttk.Frame(sec1)
+        rot_row = FlowRow(sec1)
         rot_row.pack(fill="x")
 
-        ttk.Label(rot_row, text="🔄 Rotate:").pack(side="left")
+        ttk.Label(rot_row, text="Rotation:").pack(side="left")
         self.chk_rotate = getattr(self, "chk_rotate", tk.BooleanVar(value=True))
 
         self._knob = tk.Canvas(rot_row, width=50, height=50, bg=c['bg_pale'],
@@ -653,7 +572,7 @@ class LeafSegmenterGUI:
         self._draw_knob()
 
         # Rotation preset buttons
-        preset_row = ttk.Frame(sec1)
+        preset_row = FlowRow(sec1)
         preset_row.pack(fill="x", pady=(2, 0))
         ttk.Label(preset_row, text="Quick:").pack(side="left", padx=(0, 6))
         for label, angle in [
@@ -671,7 +590,7 @@ class LeafSegmenterGUI:
         # ═══════════════════════════════════════════════════════════════════════
         # SECTION 2: Image Enhancement (Redesigned)
         # ═══════════════════════════════════════════════════════════════════════
-        sec2 = ttk.LabelFrame(container, text=f"  {self.icons['enhance']} Enhancement  ", padding=(10, 8), style='Options.TLabelframe')
+        sec2 = ttk.LabelFrame(self.workspace.adjust, text=" Image adjustments ", padding=(10, 8), style='Options.TLabelframe')
         self._add_left_pane(container, sec2, weight=1, fill="x", expand=False)
 
         # --- Pipeline Selection ---
@@ -684,7 +603,7 @@ class LeafSegmenterGUI:
             self.use_green.set(mode in ("plant", "both"))
             self.use_classic.set(mode in ("basic", "both"))
 
-        pipeline_row = ttk.Frame(sec2)
+        pipeline_row = FlowRow(sec2)
         pipeline_row.pack(fill="x", pady=(0, 8))
         ttk.Label(pipeline_row, text="Pipeline:", width=9).pack(side="left")
         combo_pipeline = ttk.Combobox(pipeline_row, width=14, state="readonly",
@@ -703,7 +622,7 @@ class LeafSegmenterGUI:
         self.s_gamma = tk.DoubleVar(value=1.0)
 
         # Brightness with value display
-        br_row = ttk.Frame(sec2)
+        br_row = FlowRow(sec2)
         br_row.pack(fill="x", pady=1)
         ttk.Label(br_row, text="Brightness", width=9).pack(side="left")
         self._br_scale = ttk.Scale(br_row, from_=-100, to=100, variable=self.s_brightness, orient="horizontal",
@@ -714,7 +633,7 @@ class LeafSegmenterGUI:
         self.s_brightness.trace_add("write", lambda *_: self._br_val.configure(text=str(self.s_brightness.get())))
 
         # Contrast with value display
-        ct_row = ttk.Frame(sec2)
+        ct_row = FlowRow(sec2)
         ct_row.pack(fill="x", pady=1)
         ttk.Label(ct_row, text="Contrast", width=9).pack(side="left")
         self._ct_scale = ttk.Scale(ct_row, from_=0.5, to=2.0, variable=self.s_contrast, orient="horizontal",
@@ -725,7 +644,7 @@ class LeafSegmenterGUI:
         self.s_contrast.trace_add("write", lambda *_: self._ct_val.configure(text=f"{self.s_contrast.get():.1f}"))
 
         # Gamma with value display
-        gm_row = ttk.Frame(sec2)
+        gm_row = FlowRow(sec2)
         gm_row.pack(fill="x", pady=1)
         ttk.Label(gm_row, text="Gamma", width=9).pack(side="left")
         self._gm_scale = ttk.Scale(gm_row, from_=0.5, to=2.5, variable=self.s_gamma, orient="horizontal",
@@ -744,7 +663,7 @@ class LeafSegmenterGUI:
         self.unsharp_sigma = tk.DoubleVar(value=10.0)
         self.unsharp_ksize = tk.IntVar(value=9)
 
-        us_row1 = ttk.Frame(sec2)
+        us_row1 = FlowRow(sec2)
         us_row1.pack(fill="x", pady=1)
         chk_us = ttk.Checkbutton(us_row1, text="Unsharp Mask", variable=self.chk_unsharp)
         chk_us.pack(side="left")
@@ -758,7 +677,7 @@ class LeafSegmenterGUI:
         ttk.Entry(us_row1, width=3, textvariable=self.unsharp_ksize).pack(side="left")
 
         self.chk_laplacian = tk.BooleanVar(value=False)
-        lap_row = ttk.Frame(sec2)
+        lap_row = FlowRow(sec2)
         lap_row.pack(fill="x", pady=1)
         chk_lap = ttk.Checkbutton(lap_row, text="Laplacian Edge", variable=self.chk_laplacian)
         chk_lap.pack(side="left")
@@ -773,12 +692,12 @@ class LeafSegmenterGUI:
         self.s_val_min = tk.IntVar(value=200)
         self.s_sat_max = tk.IntVar(value=35)
 
-        bg_row1 = ttk.Frame(sec2)
+        bg_row1 = FlowRow(sec2)
         bg_row1.pack(fill="x", pady=1)
-        chk_wh = ttk.Checkbutton(bg_row1, text="⬜ Whiten BG", variable=self.chk_whiten)
+        chk_wh = ttk.Checkbutton(bg_row1, text="Whiten background", variable=self.chk_whiten)
         chk_wh.pack(side="left")
         ToolTip(chk_wh, "Make bright, low-saturation areas white")
-        chk_dk = ttk.Checkbutton(bg_row1, text="⬛ Darken BG", variable=self.chk_darken_bg)
+        chk_dk = ttk.Checkbutton(bg_row1, text="Darken background", variable=self.chk_darken_bg)
         chk_dk.pack(side="left", padx=(12, 0))
         ToolTip(chk_dk, "Make bright, low-saturation areas dark (black)")
         ttk.Label(bg_row1, text="V≥").pack(side="left", padx=(12, 2))
@@ -795,7 +714,7 @@ class LeafSegmenterGUI:
         self.dn_mean_on = tk.BooleanVar(value=False)
         self.dn_mean_ksize = tk.IntVar(value=3)
 
-        dn_row = ttk.Frame(sec2)
+        dn_row = FlowRow(sec2)
         dn_row.pack(fill="x", pady=1)
         chk_med = ttk.Checkbutton(dn_row, text="Median", variable=self.dn_median_on)
         chk_med.pack(side="left")
@@ -814,7 +733,7 @@ class LeafSegmenterGUI:
         self.ed_width = tk.IntVar(value=3)
         self.ed_amount = tk.DoubleVar(value=0.35)
 
-        ed_row = ttk.Frame(sec2)
+        ed_row = FlowRow(sec2)
         ed_row.pack(fill="x", pady=1)
         chk_ed = ttk.Checkbutton(ed_row, text="Edge Darken", variable=self.ed_on)
         chk_ed.pack(side="left")
@@ -826,14 +745,14 @@ class LeafSegmenterGUI:
                   command=lambda _: self._schedule_auto_preview()).pack(side="left")
 
         # ─── Output Options Sub-section ───
-        out_label = ttk.Label(sec2, text="─── Output Options ───", font=("Helvetica", 9, "italic"))
+        out_label = ttk.Label(sec2, text="─── RGBA Cut-out Cleanup ───", font=("Helvetica", 9, "italic"))
         out_label.pack(anchor="w", pady=(8, 2))
 
         self.s_halo_erode = tk.IntVar(value=1)
         self.s_halo_feather = tk.IntVar(value=2)
         self.s_close_iters = tk.IntVar(value=1)
 
-        out_row = ttk.Frame(sec2)
+        out_row = FlowRow(sec2)
         out_row.pack(fill="x", pady=1)
         ttk.Label(out_row, text="Erode:").pack(side="left")
         ttk.Entry(out_row, width=3, textvariable=self.s_halo_erode).pack(side="left", padx=(2, 8))
@@ -842,21 +761,23 @@ class LeafSegmenterGUI:
         ttk.Entry(out_row, width=3, textvariable=self.s_halo_feather).pack(side="left", padx=(2, 8))
         ttk.Label(out_row, text="Close:").pack(side="left")
         ttk.Entry(out_row, width=3, textvariable=self.s_close_iters).pack(side="left", padx=(2, 0))
+        ToolTip(out_row, "Edge cleanup affects visual RGBA cut-outs only. Binary masks and phenotype measurements stay unchanged.")
 
         # ═══════════════════════════════════════════════════════════════════════
         # SECTION 2b: Advanced Enhancement (NEW)
         # ═══════════════════════════════════════════════════════════════════════
-        sec2b = ttk.LabelFrame(container, text="  🔬 Advanced Enhancement  ", padding=(10, 8), style='Options.TLabelframe')
-        sec2b.pack(fill="x", pady=(0, 8))
+        self._advanced_adjustments = Disclosure(self.workspace.adjust, "Advanced adjustments")
+        self._advanced_adjustments.pack(fill="x", pady=(0, 8))
+        sec2b = self._advanced_adjustments.body
 
         # --- Vegetation Index ---
         self.use_veg_index = tk.BooleanVar(value=False)
         self.veg_index_type = tk.StringVar(value="ExG")
         self.veg_index_blend = tk.DoubleVar(value=0.3)
 
-        veg_row = ttk.Frame(sec2b)
+        veg_row = FlowRow(sec2b)
         veg_row.pack(fill="x", pady=(0, 4))
-        chk_veg = ttk.Checkbutton(veg_row, text="🌿 Vegetation Index", variable=self.use_veg_index)
+        chk_veg = ttk.Checkbutton(veg_row, text="Vegetation index", variable=self.use_veg_index)
         chk_veg.pack(side="left")
         ToolTip(chk_veg, "Enhance using plant-specific color indices")
         ttk.Label(veg_row, text="Type:").pack(side="left", padx=(8, 2))
@@ -872,7 +793,7 @@ class LeafSegmenterGUI:
         self.use_white_balance = tk.BooleanVar(value=False)
         self.white_balance_type = tk.StringVar(value="grayworld")
 
-        wb_row = ttk.Frame(sec2b)
+        wb_row = FlowRow(sec2b)
         wb_row.pack(fill="x", pady=(0, 4))
         chk_wb = ttk.Checkbutton(wb_row, text="⚪ White Balance", variable=self.use_white_balance)
         chk_wb.pack(side="left")
@@ -888,7 +809,7 @@ class LeafSegmenterGUI:
         self.retinex_type = tk.StringVar(value="multi")
         self.retinex_sigma = tk.IntVar(value=80)
 
-        ret_row = ttk.Frame(sec2b)
+        ret_row = FlowRow(sec2b)
         ret_row.pack(fill="x", pady=(0, 4))
         chk_ret = ttk.Checkbutton(ret_row, text="☀️ Retinex", variable=self.use_retinex)
         chk_ret.pack(side="left")
@@ -906,7 +827,7 @@ class LeafSegmenterGUI:
         self.lab_l_factor = tk.DoubleVar(value=1.0)
         self.lab_a_shift = tk.IntVar(value=-10)
 
-        lab_row = ttk.Frame(sec2b)
+        lab_row = FlowRow(sec2b)
         lab_row.pack(fill="x", pady=(0, 4))
         chk_lab = ttk.Checkbutton(lab_row, text="🎨 LAB Enhance", variable=self.use_lab)
         chk_lab.pack(side="left")
@@ -922,7 +843,7 @@ class LeafSegmenterGUI:
         self.use_nlm = tk.BooleanVar(value=False)
         self.nlm_h = tk.IntVar(value=10)
 
-        nlm_row = ttk.Frame(sec2b)
+        nlm_row = FlowRow(sec2b)
         nlm_row.pack(fill="x", pady=(0, 4))
         chk_nlm = ttk.Checkbutton(nlm_row, text="🔇 NLM Denoise", variable=self.use_nlm)
         chk_nlm.pack(side="left")
@@ -935,7 +856,7 @@ class LeafSegmenterGUI:
         self.use_tophat = tk.BooleanVar(value=False)
         self.tophat_size = tk.IntVar(value=50)
 
-        th_row = ttk.Frame(sec2b)
+        th_row = FlowRow(sec2b)
         th_row.pack(fill="x", pady=(0, 4))
         chk_th = ttk.Checkbutton(th_row, text="🎩 Top-hat", variable=self.use_tophat)
         chk_th.pack(side="left")
@@ -948,7 +869,7 @@ class LeafSegmenterGUI:
         self.guided_radius = tk.IntVar(value=8)
         self.guided_eps = tk.DoubleVar(value=0.04)
 
-        gf_row = ttk.Frame(sec2b)
+        gf_row = FlowRow(sec2b)
         gf_row.pack(fill="x", pady=(0, 4))
         chk_gf = ttk.Checkbutton(gf_row, text="🎯 Guided Filter", variable=self.use_guided)
         chk_gf.pack(side="left")
@@ -964,7 +885,7 @@ class LeafSegmenterGUI:
         self.dog_sigma2 = tk.DoubleVar(value=3.0)
         self.dog_blend = tk.DoubleVar(value=0.3)
 
-        dog_row = ttk.Frame(sec2b)
+        dog_row = FlowRow(sec2b)
         dog_row.pack(fill="x", pady=(0, 4))
         chk_dog = ttk.Checkbutton(dog_row, text="🔍 DoG Edge", variable=self.use_dog)
         chk_dog.pack(side="left")
@@ -981,9 +902,9 @@ class LeafSegmenterGUI:
         self.shadow_amount = tk.DoubleVar(value=0.3)
         self.highlight_amount = tk.DoubleVar(value=0.3)
 
-        sh_row = ttk.Frame(sec2b)
+        sh_row = FlowRow(sec2b)
         sh_row.pack(fill="x", pady=(0, 4))
-        chk_sh = ttk.Checkbutton(sh_row, text="🌓 Shadow/Highlight", variable=self.use_shadow_highlight)
+        chk_sh = ttk.Checkbutton(sh_row, text="Shadow / highlight", variable=self.use_shadow_highlight)
         chk_sh.pack(side="left")
         ToolTip(chk_sh, "Lift shadows and reduce highlights")
         ttk.Label(sh_row, text="Shadow:").pack(side="left", padx=(8, 2))
@@ -997,9 +918,9 @@ class LeafSegmenterGUI:
         self.use_local_contrast = tk.BooleanVar(value=False)
         self.local_contrast_size = tk.IntVar(value=31)
 
-        lc_row = ttk.Frame(sec2b)
+        lc_row = FlowRow(sec2b)
         lc_row.pack(fill="x", pady=(0, 4))
-        chk_lc = ttk.Checkbutton(lc_row, text="📊 Local Contrast", variable=self.use_local_contrast)
+        chk_lc = ttk.Checkbutton(lc_row, text="Local contrast", variable=self.use_local_contrast)
         chk_lc.pack(side="left")
         ToolTip(chk_lc, "Normalize local contrast for detail enhancement")
         ttk.Label(lc_row, text="Window:").pack(side="left", padx=(8, 2))
@@ -1008,9 +929,9 @@ class LeafSegmenterGUI:
         # --- Adaptive Gamma ---
         self.use_adaptive_gamma = tk.BooleanVar(value=False)
 
-        ag_row = ttk.Frame(sec2b)
+        ag_row = FlowRow(sec2b)
         ag_row.pack(fill="x", pady=(0, 2))
-        chk_ag = ttk.Checkbutton(ag_row, text="🌈 Adaptive Gamma", variable=self.use_adaptive_gamma)
+        chk_ag = ttk.Checkbutton(ag_row, text="Adaptive gamma", variable=self.use_adaptive_gamma)
         chk_ag.pack(side="left")
         ToolTip(chk_ag, "Automatically adjust gamma based on image brightness")
 
@@ -1021,6 +942,7 @@ class LeafSegmenterGUI:
         # SECTION 3: SAM2 Parameters
         # ═══════════════════════════════════════════════════════════════════════
         sec3 = ttk.LabelFrame(container, text=f"  {self.icons['sam']} SAM2 Parameters  ", padding=(10, 8), style='Options.TLabelframe')
+        self._sam_parameters_frame = sec3
         self._add_left_pane(container, sec3, weight=1, fill="x", expand=False)
 
         self.m_points_per_side  = tk.IntVar(value=16)
@@ -1097,7 +1019,7 @@ class LeafSegmenterGUI:
         ]
 
         for row_data in sam_params:
-            row = ttk.Frame(sec3)
+            row = FlowRow(sec3)
             row.pack(fill="x", pady=1)
             for lbl, var in row_data:
                 lbl_w = ttk.Label(row, text=lbl, width=10)
@@ -1109,7 +1031,7 @@ class LeafSegmenterGUI:
                     ToolTip(ent_w, _SAM_TIPS[lbl])
 
         # Checkbox + output row
-        opt_row = ttk.Frame(sec3)
+        opt_row = FlowRow(sec3)
         opt_row.pack(fill="x", pady=(4, 0))
         chk_m2m = ttk.Checkbutton(opt_row, text="use_m2m", variable=self.m_use_m2m)
         chk_m2m.pack(side="left")
@@ -1128,7 +1050,8 @@ class LeafSegmenterGUI:
         # ═══════════════════════════════════════════════════════════════════════
         # SECTION 5: Phenotypes
         # ═══════════════════════════════════════════════════════════════════════
-        sec5 = ttk.LabelFrame(container, text=f"  {self.icons['phenotype']} Phenotypes  ", padding=(10, 8), style='Options.TLabelframe')
+        sec5 = ttk.LabelFrame(self.workspace.export, text=" Measurements ", padding=(10, 8), style='Options.TLabelframe')
+        self._measurement_controls = sec5
         self._add_left_pane(container, sec5, weight=1, fill="x", expand=False)
 
         self.ph_all    = tk.BooleanVar(value=True)
@@ -1164,7 +1087,7 @@ class LeafSegmenterGUI:
         ph_checks = ttk.Frame(sec5)
         ph_checks.pack(fill="x")
 
-        row1 = ttk.Frame(ph_checks)
+        row1 = FlowRow(ph_checks)
         row1.pack(fill="x")
         ttk.Checkbutton(row1, text="All", variable=self.ph_all, command=_sync_ph).pack(side="left")
         ttk.Checkbutton(row1, text="None", variable=self.ph_none, command=_sync_ph).pack(side="left", padx=(6, 0))
@@ -1172,89 +1095,93 @@ class LeafSegmenterGUI:
             ttk.Checkbutton(row1, text=txt, variable=var,
                            command=lambda: (self.ph_all.set(False), self.ph_none.set(False))).pack(side="left", padx=(6, 0))
 
-        row2 = ttk.Frame(ph_checks)
+        row2 = FlowRow(ph_checks)
         row2.pack(fill="x", pady=(4, 0))
         for txt, var in [("HSV", self.ph_hsv), ("Shape", self.ph_shape), ("Components", self.ph_comp),
                          ("VegIdx", self.ph_veg), ("HSV Var", self.ph_hsvvar)]:
             ttk.Checkbutton(row2, text=txt, variable=var,
                            command=lambda: (self.ph_all.set(False), self.ph_none.set(False))).pack(side="left", padx=(6, 0))
 
-        ph_help = ttk.Frame(sec5)
+        ph_help = FlowRow(sec5)
         ph_help.pack(fill="x", pady=(6, 0))
         ttk.Button(ph_help, text="?", width=2, command=self.explain_phenotypes).pack(side="right")
 
         # ═══════════════════════════════════════════════════════════════════════
         # SECTION 4: Actions (moved below Phenotypes)
         # ═══════════════════════════════════════════════════════════════════════
-        sec4 = ttk.LabelFrame(container, text=f"  {self.icons['action']} Actions  ", padding=(10, 8), style='TLabelframe')
+        sec4 = ttk.LabelFrame(self.workspace.export, text=" Export and batch tools ", padding=(10, 8), style='TLabelframe')
         self._add_left_pane(container, sec4, weight=1, fill="x", expand=False)
 
         # Main action buttons
-        action_row = ttk.Frame(sec4)
+        action_row = FlowRow(sec4)
         action_row.pack(fill="x", pady=(0, 8))
-        btn_preview = ttk.Button(action_row, text="👁 Preview Enhance", command=self.preview_enhance)
+        btn_preview = ttk.Button(action_row, text="Preview adjustments", command=self.preview_enhance)
         btn_preview.pack(side="left")
         ToolTip(btn_preview, "Preview enhancement settings (Ctrl+E)")
         chk_auto = ttk.Checkbutton(action_row, text="Auto Preview", variable=self.auto_preview,
                                    command=self._schedule_auto_preview)
         chk_auto.pack(side="left", padx=(8, 0))
         ToolTip(chk_auto, "Automatically preview enhancements when settings change")
-        btn_segment = ttk.Button(action_row, text="✂️ Segment", command=self.segment, style='Accent.TButton')
+        btn_segment = ttk.Button(action_row, text="Segment", command=self.segment, style='Accent.TButton')
         btn_segment.pack(side="left", padx=(12, 0))
         ToolTip(btn_segment, "Run SAM2 segmentation (Ctrl+Enter)")
-        btn_segment_all = ttk.Button(action_row, text="Segment ALL…", command=self.segment_all_batch)
+        btn_segment_all = ttk.Button(action_row, text="Segment folder", command=self.segment_all_batch)
         btn_segment_all.pack(side="left", padx=(8, 0))
-        ToolTip(btn_segment_all, "Run SAM2 on all images in the opened folder")
+        ToolTip(btn_segment_all, "Segment the folder with the selected model and save each image automatically")
 
         # Save buttons
-        save_row = ttk.Frame(sec4)
+        save_row = FlowRow(sec4)
         save_row.pack(fill="x", pady=(0, 4))
-        btn_save_all = ttk.Button(save_row, text="💾 Save ALL…", command=self.save_all_masks, style='Secondary.TButton')
+        btn_save_all = ttk.Button(save_row, text="All masks", command=self.save_all_masks, style='Secondary.TButton')
         btn_save_all.pack(side="left")
         ToolTip(btn_save_all, "Save all masks to a folder")
-        btn_save_sel = ttk.Button(save_row, text="💾 Save Selected…", command=self.save_selected_masks, style='Secondary.TButton')
+        btn_save_sel = ttk.Button(save_row, text="Selected masks", command=self.save_selected_masks, style='Secondary.TButton')
         btn_save_sel.pack(side="left", padx=(8, 0))
         ToolTip(btn_save_sel, "Save selected masks only (Ctrl+S)")
-        btn_save_batch = ttk.Button(save_row, text="💾 Save Batch…", command=self.save_all_batch_results, style='Secondary.TButton')
+        btn_save_batch = ttk.Button(save_row, text="Batch results", command=self.save_all_batch_results, style='Secondary.TButton')
         btn_save_batch.pack(side="left", padx=(8, 0))
         ToolTip(btn_save_batch, "Save cached batch masks to a folder")
-        btn_save_out = ttk.Button(save_row, text="📊 Outputs…", command=self.save_all_outputs, style='Secondary.TButton')
+        btn_save_out = ttk.Button(save_row, text="Phenotype tables", command=self.save_all_outputs, style='Secondary.TButton')
         btn_save_out.pack(side="left", padx=(8, 0))
         ToolTip(btn_save_out, "Save masks with phenotype CSV")
-        btn_load = ttk.Button(save_row, text="📂 Load…", command=self.load_masks, style='Secondary.TButton')
+        btn_load = ttk.Button(save_row, text="Load masks", command=self.load_masks, style='Secondary.TButton')
         btn_load.pack(side="left", padx=(8, 0))
         ToolTip(btn_load, "Load previously saved masks")
 
-        # Save mask size options
-        save_opts = ttk.Frame(sec4)
+        load_batch_row = FlowRow(sec4)
+        load_batch_row.pack(fill="x", pady=(0, 4))
+        btn_load_batch = ttk.Button(load_batch_row, text="Load batch results",
+                                    command=self.load_batch_results, style='Secondary.TButton')
+        btn_load_batch.pack(side="left")
+        ToolTip(btn_load_batch, "Open a folder saved with 'Save Batch…' (e.g. copied from Hazel) "
+                                "and step through its images and masks")
+
+        # Both binary mask representations are always saved as an aligned pair.
+        save_opts = FlowRow(sec4)
         save_opts.pack(fill="x", pady=(0, 4))
-        ttk.Label(save_opts, text="Mask size:", width=8).pack(side="left")
-        chk_full = ttk.Checkbutton(save_opts, text="Full (original)", variable=self.save_mask_full)
-        chk_full.pack(side="left")
-        ToolTip(chk_full, "Save full-size masks (original image dimensions)")
-        chk_crop = ttk.Checkbutton(save_opts, text="Crop (bbox)", variable=self.save_mask_crop)
-        chk_crop.pack(side="left", padx=(8, 0))
-        ToolTip(chk_crop, "Save cropped masks (bbox dimensions)")
+        ttk.Label(save_opts, text="Masks: full + padded crop").pack(side="left")
+        ttk.Label(save_opts, text="Padding (px)").pack(side="left")
+        ttk.Spinbox(save_opts, from_=0, to=1024, textvariable=self.save_crop_padding, width=5).pack(side="left")
 
         # Settings save/load row
-        settings_row = ttk.Frame(sec4)
+        settings_row = FlowRow(sec4)
         settings_row.pack(fill="x", pady=(4, 0))
         ttk.Label(settings_row, text="Settings:", width=8).pack(side="left")
-        btn_save_settings = ttk.Button(settings_row, text="⬇ Save…", command=self.save_settings, style='Secondary.TButton')
+        btn_save_settings = ttk.Button(settings_row, text="Save", command=self.save_settings, style='Secondary.TButton')
         btn_save_settings.pack(side="left", padx=(4, 0))
         ToolTip(btn_save_settings, "Save all enhancement parameters to a JSON file")
-        btn_load_settings = ttk.Button(settings_row, text="⬆ Load…", command=self.load_settings, style='Secondary.TButton')
+        btn_load_settings = ttk.Button(settings_row, text="Load", command=self.load_settings, style='Secondary.TButton')
         btn_load_settings.pack(side="left", padx=(8, 0))
         ToolTip(btn_load_settings, "Load enhancement parameters from a JSON file")
-        btn_reset_settings = ttk.Button(settings_row, text="↺ Reset", command=self.reset_settings, style='Secondary.TButton')
+        btn_reset_settings = ttk.Button(settings_row, text="Reset", command=self.reset_settings, style='Secondary.TButton')
         btn_reset_settings.pack(side="left", padx=(8, 0))
         ToolTip(btn_reset_settings, "Reset all parameters to defaults")
 
         # TIF Conversion utility row
-        convert_row = ttk.Frame(sec4)
+        convert_row = FlowRow(sec4)
         convert_row.pack(fill="x", pady=(8, 0))
         ttk.Label(convert_row, text="Convert:", width=8).pack(side="left")
-        btn_convert_tif = ttk.Button(convert_row, text="📁 TIF → …", command=self._convert_tif_folder, style='Secondary.TButton')
+        btn_convert_tif = ttk.Button(convert_row, text="Convert TIF files", command=self._convert_tif_folder, style='Secondary.TButton')
         btn_convert_tif.pack(side="left", padx=(4, 0))
         ToolTip(btn_convert_tif, "Convert all TIF/TIFF files in a folder to PNG or JPEG")
         ttk.Label(convert_row, text="Format:").pack(side="left", padx=(12, 4))
@@ -1272,13 +1199,13 @@ class LeafSegmenterGUI:
 
         
     def make_preview_frame(self, paned_parent):
-        # Preview frame - added to PanedWindow
-        f = ttk.LabelFrame(paned_parent, text=f"  {self.icons['preview']} Preview  ", padding=(5, 5))
-        paned_parent.add(f, weight=3)  # Give preview more weight
+        f = ttk.Frame(paned_parent)
+        f.pack(fill="both", expand=True)
+        self.workspace.build_document_bar(f)
 
         # Toolbar with modern styling
-        bar = ttk.Frame(f)
-        bar.pack(fill="x", pady=(0, 4))
+        bar = ttk.Frame(f, padding=(8, 4))
+        bar.pack(fill="x", pady=(0, 2))
 
         # Zoom controls
         btn_zoom_out = ttk.Button(bar, text="−", width=2, command=lambda: self._zoom_by(0.8), style='Icon.TButton')
@@ -1314,15 +1241,31 @@ class LeafSegmenterGUI:
 
         ttk.Separator(bar, orient="vertical").pack(side="left", padx=6, fill="y")
 
-        # Navigation
-        ttk.Button(bar, text="◀", width=2, command=self.prev_image).pack(side="left")
-        ttk.Button(bar, text="▶", width=2, command=self.next_image).pack(side="left", padx=(2, 0))
-        self._batch_status = ttk.Label(bar, text="", width=8, anchor="w")
+        scale_button = ttk.Checkbutton(bar, text="Scale", style="Toolbutton",
+                                      variable=self._scale_mode, command=lambda: self.scale_tool.toggle())
+        scale_button.pack(side="left")
+        ToolTip(scale_button, "Calibrate px/mm: draw a ruler line and enter its length in mm (Esc cancels)")
+
+        self._manual_tools_host = ttk.Frame(f)
+        self._manual_tools_host.pack(fill='x')
+
+        nav = ttk.Frame(f, padding=(10, 3))
+        nav.pack(fill="x")
+        ttk.Button(nav, text="<", width=2, command=self.prev_image).pack(side="left")
+        ttk.Button(nav, text=">", width=2, command=self.next_image).pack(side="left", padx=(2, 0))
+        self._batch_status = ttk.Label(nav, text="", width=8, anchor="w")
         self._batch_status.pack(side="left", padx=(6, 0))
+        self.workspace.focus_button = ttk.Button(nav, text="Focus canvas", command=self.workspace.toggle_focus,
+                                                 style="Secondary.TButton")
+        self.workspace.focus_button.pack(side="right")
+        ttk.Button(nav, text="Original", command=lambda: self._workspace_view("original"), style="Secondary.TButton").pack(side="right")
+        ttk.Button(nav, text="All regions", command=lambda: self._workspace_view("regions"), style="Secondary.TButton").pack(side="right", padx=4)
+        self.workspace.build_canvas_footer(f)
 
         # Canvas
-        self.canvas = tk.Canvas(f, width=500, height=400, bg=self.colors['canvas_bg'], highlightthickness=0, cursor="tcross")
+        self.canvas = tk.Canvas(f, width=1, height=1, bg=self.colors['canvas_bg'], highlightthickness=0, cursor="tcross")
         self.canvas.pack(fill="both", expand=True)
+        self.workspace.build_empty_state(self.canvas)
 
         # Mouse bindings for zoom/pan
         self.canvas.bind("<MouseWheel>", self._on_wheel)
@@ -1346,6 +1289,10 @@ class LeafSegmenterGUI:
     def _set_crop_mode(self):
         """Toggle crop tool and (re)bind canvas events."""
         on = bool(self._crop_mode.get())
+        if on and hasattr(self, "scale_tool"):
+            self.scale_tool.cancel()
+        if on and hasattr(self, "roi_tools"):
+            self.roi_tools.cancel()
         # buttons reflect selection state only when in crop mode
         self._update_crop_buttons()
         # clear any previous overlay when toggling
@@ -1362,6 +1309,14 @@ class LeafSegmenterGUI:
                 self.canvas.unbind(seq)
             except Exception:
                 pass
+
+        if hasattr(self, 'roi_tools') and self.roi_tools.mode != 'none':
+            self.roi_tools.bind_canvas()
+            return
+
+        if getattr(self, "_scale_mode", None) and self._scale_mode.get() and hasattr(self, "scale_tool"):
+            self.scale_tool.bind_canvas()
+            return
 
         # 1) Pick mode (our click-to-select/deselect)
         if getattr(self, "_edit_mode", None) and self._edit_mode.get() != "none":
@@ -1389,59 +1344,44 @@ class LeafSegmenterGUI:
 
 
     def make_masks_frame(self, paned_parent):
-        # Masks frame - added to PanedWindow below Preview
-        f = ttk.LabelFrame(paned_parent, text=f"  {self.icons['masks']} Masks  ", padding=(5, 5))
-        paned_parent.add(f, weight=1)
-
-        # Toolbar with modern buttons
+        f = ttk.Frame(paned_parent, padding=(6, 8))
+        f.pack(fill="both", expand=True)
+        self.workspace.build_region_details(f)
         bar = ttk.Frame(f)
-        bar.pack(fill="x", pady=(0, 4))
-
-        btn_delete = ttk.Button(bar, text="🗑", width=3, command=self.delete_selected_masks, style='Icon.TButton')
-        btn_delete.pack(side="left")
-        ToolTip(btn_delete, "Delete selected masks (Del)")
-        btn_clear = ttk.Button(bar, text="✖", width=3, command=self.clear_all_masks, style='Icon.TButton')
-        btn_clear.pack(side="left", padx=(4, 0))
-        ToolTip(btn_clear, "Clear all masks")
-        btn_combine = ttk.Button(bar, text="🔗", width=3, command=self.combine_selected_masks, style='Icon.TButton')
-        btn_combine.pack(side="left", padx=(4, 0))
-        ToolTip(btn_combine, "Combine selected masks into one")
-        btn_refine = ttk.Button(bar, text="🔍", width=3, command=self.refine_selected_masks, style='Icon.TButton')
-        btn_refine.pack(side="left", padx=(4, 0))
-        ToolTip(btn_refine, "Re-segment within selected mask regions")
-
-        btn_edit = ttk.Button(bar, text="✏", width=3, command=self.edit_mask_mode, style='Icon.TButton')
-        btn_edit.pack(side="left", padx=(4, 0))
-        ToolTip(btn_edit, "Edit mask boundary")
-
-        btn_dup = ttk.Button(bar, text="⧉", width=3, command=self.duplicate_selected_masks, style='Icon.TButton')
-        btn_dup.pack(side="left", padx=(4, 0))
-        ToolTip(btn_dup, "Duplicate selected masks")
-
-        # Listbox with modern styling and scrollbar
-        wrap = ttk.Frame(f)
+        bar.pack(fill="x", padx=4, pady=(0, 10))
+        tools = (
+            ("Edit", self.edit_mask_mode, "Drag control points to edit the boundary"),
+            ("Refine", self.refine_selected_masks, "Re-segment within selected regions"),
+            ("Combine", self.combine_selected_masks, "Merge selected masks into one"),
+            ("Duplicate", self.duplicate_selected_masks, "Duplicate the selected masks"),
+            ("Delete", self.delete_selected_masks, "Delete selected masks (Delete/Backspace)"),
+            ("Clear all", self.clear_all_masks, "Remove all masks from this result"),
+        )
+        for i, (label, command, tip) in enumerate(tools):
+            button = ttk.Button(bar, text=label, command=command,
+                                style="Danger.TButton" if i >= 4 else "TButton")
+            button.grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
+            ToolTip(button, tip)
+        bar.grid_columnconfigure((0, 1), weight=1)
+        wrap = ttk.Frame(f, padding=(4, 0))
         wrap.pack(fill="both", expand=True)
-
-        self.lb = tk.Listbox(wrap, width=30, height=12, selectmode="extended",
-                             bg=self.colors['canvas_bg'], fg=self.colors['text_light'],
-                             selectbackground=self.colors['accent'],
-                             selectforeground=self.colors['text_light'],
-                             highlightthickness=0,
-                             bd=0,
-                             font=("Menlo", 10))
+        self.lb = tk.Listbox(
+            wrap, width=20, height=8, selectmode="extended", exportselection=False,
+            bg=self.colors['bg_pale'], fg=self.colors['text_light'],
+            selectbackground=self.colors['selection'], selectforeground=self.colors['text_light'],
+            highlightthickness=1, highlightbackground=self.colors['border'],
+            highlightcolor=self.colors['accent'], bd=0,
+            activestyle="none", font=("Menlo", 10))
         self.lb.pack(side="left", fill="both", expand=True)
-
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.lb.yview)
         sb.pack(side="right", fill="y")
         self.lb.config(yscrollcommand=sb.set)
-
-        # Bindings
         self.lb.bind("<<ListboxSelect>>", self.on_select_mask)
+        self.lb.bind("<<ListboxSelect>>", self.workspace.refresh_regions, add="+")
         self.lb.bind("<Delete>", lambda e: self.delete_selected_masks())
         self.lb.bind("<BackSpace>", lambda e: self.delete_selected_masks())
-        self.lb.bind("<Control-a>", lambda e: (self.lb.select_set(0, tk.END), "break"))
-        self.lb.bind("<Command-a>", lambda e: (self.lb.select_set(0, tk.END), "break"))
-        # Toggle-select with Ctrl/Cmd click (multi-select without clearing)
+        self.lb.bind("<Control-a>", lambda e: (self.lb.select_set(0, tk.END), self.workspace.refresh_regions(), "break")[-1])
+        self.lb.bind("<Command-a>", lambda e: (self.lb.select_set(0, tk.END), self.workspace.refresh_regions(), "break")[-1])
         self.lb.bind("<Control-Button-1>", self._toggle_listbox_selection)
         self.lb.bind("<Command-Button-1>", self._toggle_listbox_selection)
 
@@ -1480,98 +1420,71 @@ class LeafSegmenterGUI:
         return inner
 
     def make_training_frame(self, parent):
-        """Build the Training panel — each tab is in its own module."""
-        tf = ttk.LabelFrame(parent,
-                            text=f"  {self.icons['training']} Training  ",
-                            padding=(10, 5))
-
-        notebook = ttk.Notebook(tf)
-        notebook.pack(fill="both", expand=True)
-
-        # ── Tab 1: Train Custom Model ─────────────────────────────────────────
-        tab1 = self._make_scrollable_tab(notebook, "  Train Custom Model  ")
-        tab_train.build(self, tab1)
-        tab1._bind_scroll()
-
-        # ── Tab 2: Leaf Completion ────────────────────────────────────────────
-        tab2 = self._make_scrollable_tab(notebook, "  Leaf Completion  ")
-        tab_leaf_completion.build(self, tab2)
-        tab2._bind_scroll()
-
-        # ── Tab 3: Leaf Unfolding ─────────────────────────────────────────────
-        tab3 = self._make_scrollable_tab(notebook, "  Leaf Unfolding  ")
-        tab_leaf_unfolding.build(self, tab3)
-        tab3._bind_scroll()
-
-        # ── Shared Training Log ───────────────────────────────────────────────
-        log_frame = ttk.LabelFrame(tf, text=" Training Log ", padding=4)
-        log_frame.pack(fill="both", expand=True, pady=(8, 0))
+        """Dedicated workspaces keep training from compressing the image canvas."""
+        self.workspace._heading(parent, "TRAIN YOUR PHENOTYPE MODEL",
+                                "Label examples, configure a run, and review its log.")
+        split = ttk.PanedWindow(parent, orient="vertical")
+        split.pack(fill="both", expand=True, pady=(8, 0))
+        train_region = ScrollRegion(split, padding=18)
+        split.add(train_region, weight=4)
+        tab_train.build(self, train_region.content)
+        log_frame = ttk.LabelFrame(split, text=" Run log ", padding=10)
+        split.add(log_frame, weight=1)
         self.train_log = tk.Text(
-            log_frame, height=8, width=100,
-            bg=self.colors['bg_pale'], fg=self.colors['text_dark'])
+            log_frame, height=7, width=1, wrap="word", relief="flat", bd=0,
+            padx=10, pady=8, bg=self.colors['bg_pale'],
+            fg=self.colors['text_light'], insertbackground=self.colors['text_light'],
+            font=("Menlo", 10))
+        log_scroll = ttk.Scrollbar(log_frame, orient="vertical", command=self.train_log.yview)
+        self.train_log.configure(yscrollcommand=log_scroll.set)
+        log_scroll.pack(side="right", fill="y")
         self.train_log.pack(fill="both", expand=True)
-        return tf
+        for page, title, description, build in (
+            (self.workspace.complete_page, "COMPLETE A LEAF",
+             "Select a region in Segmentation, then fit and refine its outline.", tab_leaf_completion.build),
+            (self.workspace.unfold_page, "RECONSTRUCT A FOLDED LEAF",
+             "Select two or more regions in Segmentation before previewing a fold.", tab_leaf_unfolding.build),
+        ):
+            self.workspace._heading(page, title, description)
+            region = ScrollRegion(page, padding=16)
+            region.pack(fill="both", expand=True, pady=(8, 0))
+            build(self, region.content)
+        for canvas in (self._leaf_orig_canvas, self._leaf_comp_canvas):
+            canvas.bind("<Configure>", lambda e: self._refresh_leaf_previews())
+        self._unfold_orig_canvas.bind("<Configure>", lambda e: self._draw_unfold_original())
+        self._unfold_result_canvas.bind("<Configure>", lambda e: self._unfold_update_preview())
+        return parent
 
     def make_status_bar(self, root):
-        """Create a modern status bar at the bottom of the window."""
+        """Compact status chrome; actions and document details live above."""
         c = self.colors
-
-        # Status bar frame
-        status_frame = tk.Frame(root, bg=c['bg_dark'], height=28)
-        status_frame.grid(row=1, column=0, sticky="ew")
-        status_frame.grid_propagate(False)
-
-        # Left section: Status message
-        self._status_icon = tk.Label(
-            status_frame, text="", bg=c['bg_dark'], fg=c['text_light'],
-            font=("Helvetica", 11), padx=8
-        )
+        status_frame = tk.Frame(root, bg=c['bg_dark'], height=32)
+        status_frame.grid(row=2, column=0, sticky="ew")
+        status_frame.pack_propagate(False)
+        self._status_icon = tk.Label(status_frame, text="i", bg=c['bg_dark'],
+                                     fg=c['text_muted'], padx=12)
         self._status_icon.pack(side="left")
-
-        self._status_label = tk.Label(
-            status_frame, text="Ready", bg=c['bg_dark'], fg=c['text_light'],
-            font=("Helvetica", 10), anchor="w"
-        )
+        self._status_label = tk.Label(status_frame, text="Ready", bg=c['bg_dark'],
+                                      fg=c['text_light'], anchor="w", width=1)
         self._status_label.pack(side="left", fill="x", expand=True)
-
-        # Right section: Active weights + shortcuts
-        self._weights_label = tk.Label(
-            status_frame, text="Weights: (none)",
-            bg=c['bg_dark'], fg=c['text_muted'],
-            font=("Helvetica", 9), padx=10
-        )
+        self._weights_label = tk.Label(status_frame, text="Model: not loaded",
+                                       bg=c['bg_dark'], fg=c['text_muted'],
+                                       padx=12, width=25, anchor="e")
         self._weights_label.pack(side="right")
-
-        shortcuts_text = "⌨ Ctrl+O: Open  |  Ctrl+S: Save  |  Del: Delete mask  |  Ctrl+Z: Undo"
-        self._shortcuts_label = tk.Label(
-            status_frame, text=shortcuts_text,
-            bg=c['bg_dark'], fg=c['text_muted'],
-            font=("Helvetica", 9), padx=10
-        )
-
-        # Undo counter badge
-        self._undo_label = tk.Label(
-            status_frame, text="Undo: —",
-            bg=c['bg_dark'], fg=c['text_muted'],
-            font=("Helvetica", 9, "bold"), padx=10,
-            cursor="hand2",
-        )
+        self._undo_label = tk.Label(status_frame, text="Undo: 0", bg=c['bg_dark'],
+                                    fg=c['text_muted'], padx=12, cursor="hand2")
         self._undo_label.pack(side="right")
         self._undo_label.bind("<Button-1>", self.undo)
+        ToolTip(self._undo_label, "Undo the last mask edit (Ctrl/Cmd+Z)")
+        self._shortcuts_label = tk.Label(status_frame, text="Ctrl/Cmd+O  Open",
+                                         bg=c['bg_dark'], fg=c['text_muted'], padx=12)
+        self._shortcuts_label.configure(text="Quick guide", cursor="hand2")
         self._shortcuts_label.pack(side="right")
-
-        # Current file label — always visible centre of status bar
-        self._file_label = tk.Label(
-            status_frame,
-            text="No file loaded",
-            bg=c['bg_dark'], fg=c['accent'],
-            font=("Helvetica", 9, "bold"), padx=12,
-        )
-        self._file_label.pack(side="left", padx=(20, 0))
-
-        # Separator line above status bar
-        sep = tk.Frame(root, bg=c['border'], height=1)
-        sep.grid(row=2, column=0, columnspan=2, sticky="new")
+        self._shortcuts_label.bind("<Button-1>", lambda e: self.workspace.show_guide())
+        self._file_label = tk.Label(status_frame, text="No file loaded",
+                                    bg=c['bg_dark'], fg=c['text_muted'],
+                                    padx=12, width=28, anchor="e")
+        self._file_label.pack(side="right")
 
     def _update_file_label(self) -> None:
         """Update the filename badge in the status bar."""
@@ -1600,13 +1513,7 @@ class LeafSegmenterGUI:
 
         status_type: 'info', 'success', 'warning', 'error', 'processing'
         """
-        icons = {
-            'info': 'ℹ️',
-            'success': '✓',
-            'warning': '⚠️',
-            'error': '✗',
-            'processing': '⏳',
-        }
+        icons = {'info': 'i', 'success': 'OK', 'warning': '!', 'error': '!', 'processing': '...'}
         colors = {
             'info': self.colors['text_light'],
             'success': self.colors['success'],
@@ -1628,9 +1535,15 @@ class LeafSegmenterGUI:
         """Update the bottom-right weights badge (SAM weights + tip model presence)."""
         try:
             sam_tag = getattr(self, "_sam_weights_tag", "(none)")
-            tip_tag = " | Tip: loaded" if getattr(self, "tipseg_model", None) is not None else ""
+            tip_tag = " / Custom loaded" if getattr(self, "tipseg_model", None) is not None else ""
             if hasattr(self, "_weights_label"):
-                self._weights_label.configure(text=f"Weights: {sam_tag}{tip_tag}")
+                if self.model_type_var.get() == "yolo":
+                    tag = Path(self.yolo.loaded_path).name if self.yolo.loaded_path else "not loaded"
+                    self._weights_label.configure(text=f"YOLO: {tag}")
+                elif self.model_type_var.get() == "tip":
+                    self._weights_label.configure(text="Custom model: " + ("loaded" if self.tipseg_model is not None else "not loaded"))
+                else:
+                    self._weights_label.configure(text=f"SAM2: {sam_tag}")
         except Exception:
             pass
 
@@ -1640,17 +1553,21 @@ class LeafSegmenterGUI:
 
     def _bind_global_shortcuts(self):
         """Bind keyboard shortcuts for common actions."""
+        self.root.bind("<F1>", lambda e: self.workspace.show_guide())
+        for i in range(4):
+            self.root.bind(f"<Control-Key-{i + 1}>",
+                           lambda e, index=i: (self.workspace.pages.select(index), "break")[-1])
         # Open image
-        self.root.bind("<Control-o>", lambda e: self.open_image())
-        self.root.bind("<Command-o>", lambda e: self.open_image())
+        self.root.bind("<Control-o>", lambda e: self.workspace.in_segmentation(self.open_image))
+        self.root.bind("<Command-o>", lambda e: self.workspace.in_segmentation(self.open_image))
 
         # Save masks
         self.root.bind("<Control-s>", lambda e: self.save_selected_masks())
         self.root.bind("<Command-s>", lambda e: self.save_selected_masks())
 
         # Segment
-        self.root.bind("<Control-Return>", lambda e: self.segment())
-        self.root.bind("<Command-Return>", lambda e: self.segment())
+        self.root.bind("<Control-Return>", lambda e: self.workspace.in_segmentation(self.segment))
+        self.root.bind("<Command-Return>", lambda e: self.workspace.in_segmentation(self.segment))
 
         # Preview enhance
         self.root.bind("<Control-e>", lambda e: self.preview_enhance())
@@ -1791,6 +1708,11 @@ class LeafSegmenterGUI:
 
             # Rotation
             "rotation_angle": self.rot_angle.get(),
+
+            # Mask export
+            "save_mask_full": True,
+            "save_mask_crop": True,
+            "save_crop_padding": self.save_crop_padding.get(),
         }
 
         # Advanced enhancement options (check if they exist)
@@ -1830,6 +1752,8 @@ class LeafSegmenterGUI:
                 var = getattr(self, attr)
                 settings[key] = var.get()
 
+        settings["segmentation_backend"] = self.model_type_var.get()
+        settings["yolo"] = self.yolo.settings()
         return settings
 
     def _apply_settings(self, settings: dict):
@@ -1900,6 +1824,12 @@ class LeafSegmenterGUI:
         # Rotation
         safe_set("rot_angle", "rotation_angle", 0.0)
 
+        # Mask export
+        safe_set("save_mask_full", "save_mask_full", True)
+        self.save_mask_full.set(True)
+        self.save_mask_crop.set(True)
+        safe_set("save_crop_padding", "save_crop_padding", 8)
+
         # Advanced enhancement options
         advanced_params = [
             ("use_veg_index", "use_veg_index", False),
@@ -1934,6 +1864,14 @@ class LeafSegmenterGUI:
 
         for attr, key, default in advanced_params:
             safe_set(attr, key, default)
+
+        yolo_settings = settings.get("yolo")
+        if isinstance(yolo_settings, dict):
+            self.yolo.apply_settings(yolo_settings)
+        mode = settings.get("segmentation_backend")
+        if mode in ("sam2", "tip", "yolo"):
+            self.model_type_var.set(mode)
+            self._on_model_type_change()
 
         # Update knob display if rotation changed
         if hasattr(self, '_draw_knob'):
@@ -1972,6 +1910,9 @@ class LeafSegmenterGUI:
         try:
             with open(p, 'r') as f:
                 settings = json.load(f)
+            # A batch_results.json from 'Save Batch…' stores the run's settings under "settings"
+            if isinstance(settings.get("settings"), dict) and settings.get("type") == "batch_results":
+                settings = settings["settings"]
 
             # Check version compatibility
             version = settings.get("_version", "unknown")
@@ -2380,7 +2321,7 @@ class LeafSegmenterGUI:
         # Use unbuffered output so progress prints show up in the GUI log in real-time.
         py = shlex.quote(sys.executable) + " -u"
         cmd = (
-            f"{py} tip_segmenter_trainer.py "
+            f"{py} {shlex.quote(str(Path(__file__).parent / 'tip_segmenter_trainer.py'))} "
             f"--images {shlex.quote(str(self.target_images_dir))} "
             f"--masks {shlex.quote(str(self.target_masks_dir))} "
             f"--out {shlex.quote(outp)} --steps {steps} --lr {lr} "
@@ -2442,6 +2383,8 @@ class LeafSegmenterGUI:
             self.tipseg_meta = meta
             try:
                 self.target_use_tipseg.set(True)
+                self.model_type_var.set("tip")
+                self._on_model_type_change()
                 # sync UI threshold if checkpoint provides one
                 if "threshold" in meta:
                     self.target_tipseg_thresh.set(float(meta["threshold"]))
@@ -2858,7 +2801,10 @@ class LeafSegmenterGUI:
 
     def _rebuild_mask_list(self):
         self.lb.delete(0, tk.END)
+        if hasattr(self, "phenotypes"):
+            self.phenotypes.invalidate()
         if not self.sr or not self.sr.masks:
+            self.workspace.refresh_regions()
             return
         for i, m in enumerate(self.sr.masks):
             meta = m.get("meta", {}) or {}
@@ -2869,7 +2815,53 @@ class LeafSegmenterGUI:
                 tag += " [SPLIT]"
             if "refined_from" in meta:
                 tag += f" [REF:{int(meta['refined_from']):03d}]"
-            self.lb.insert(tk.END, f"[{i:03d}]{tag} area={int(m['area'])} bbox={list(map(int, m['bbox']))}")
+            if meta.get("source") == "yolo":
+                tag += " " + str(meta.get("class_name", "object"))[:14]
+            self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px{tag}")
+            self.lb.itemconfigure(i, background=self.colors['bg_pale'] if i % 2 == 0 else self.colors['bg_medium'])
+        self.workspace.refresh_regions()
+
+    def _is_yolo_mask(self, index):
+        return bool(self.sr and 0 <= index < len(self.sr.masks) and
+                    (self.sr.masks[index].get("meta") or {}).get("source") == "yolo")
+
+    def _pick_blocked(self, index):
+        return index in getattr(self, "_pick_blacklist", set()) and not self._is_yolo_mask(index)
+
+    @staticmethod
+    def _mask_identity_fields(mask):
+        meta = mask.get("meta") or {}
+        estimated = bool(meta.get("predicted") or meta.get("extended_bool") is not None or
+                         meta.get("unfolded_image") is not None or meta.get("geometry_source") == "estimated_or_completed")
+        return dict(model_source=meta.get("source", ""), class_id=meta.get("class_id", ""),
+                    class_name=meta.get("class_name", ""), confidence=meta.get("confidence", ""),
+                    model_weights=meta.get("model", ""),
+                    geometry_source="estimated_or_completed" if estimated else "segmented_observation")
+
+    @staticmethod
+    def _export_predicted_pixels(mask, path):
+        extension = (mask.get("meta") or {}).get("extended_bool")
+        if extension is None:
+            return ""
+        extension = phenotype_metrics.mask_2d(extension)
+        if extension.shape != phenotype_metrics.mask_2d(mask["segmentation"]).shape:
+            raise ValueError("Cannot export misaligned predicted-pixel provenance.")
+        save_binary_mask(extension, path)
+        return str(path)
+
+    def _restore_geometry_metadata(self, item, folder, shape):
+        source = item.get("geometry_source") or (item.get("meta") or {}).get("geometry_source")
+        meta = {"geometry_source": source} if source else {}
+        if source == "estimated_or_completed":
+            meta["predicted"] = True
+        path = self._resolve_manifest_path(folder, item.get("predicted_mask_png"))
+        if path and path.is_file():
+            extension = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            if extension is None or extension.shape != shape:
+                raise ValueError("Predicted-pixel provenance is not aligned with the loaded mask.")
+            meta["extended_bool"] = extension > 0
+            meta["predicted"] = True
+        return meta
 
 
 
@@ -3141,6 +3133,8 @@ class LeafSegmenterGUI:
         from PIL import Image, ImageTk
 
         canvas.delete("all")
+        canvas_w = canvas.winfo_width() if canvas.winfo_width() > 1 else canvas_w
+        canvas_h = canvas.winfo_height() if canvas.winfo_height() > 1 else canvas_h
         h, w = mask.shape
 
         # Create RGB image from mask
@@ -3171,6 +3165,7 @@ class LeafSegmenterGUI:
         photo = ImageTk.PhotoImage(img)
         canvas.create_image(canvas_w // 2, canvas_h // 2, image=photo, anchor="center")
         canvas._photo = photo  # Keep reference to prevent garbage collection
+        canvas._scale = scale
 
     def _preview_leaf_completion(self, scale: float = 1.0):
         """Preview the leaf completion without applying it."""
@@ -3950,7 +3945,8 @@ class LeafSegmenterGUI:
             return
 
         h, w = base.shape
-        canvas_w, canvas_h = 250, 250
+        canvas_w = max(1, self._leaf_comp_canvas.winfo_width())
+        canvas_h = max(1, self._leaf_comp_canvas.winfo_height())
         zoom = getattr(self, '_leaf_preview_zoom', 1.0)
         fit_scale = min(canvas_w / w, canvas_h / h) * 0.9
         scale = fit_scale * zoom
@@ -4692,8 +4688,8 @@ class LeafSegmenterGUI:
         tile = 16
         Hc, Wc = vis_crop.shape[:2]
         if Hc > 0 and Wc > 0:
-            chk = np.indices((Hc, Wc)).sum(axis=0) // tile
-            bg = np.where((chk % 2)[..., None], 200, 160).astype(np.uint8)
+            chk = (np.indices((Hc, Wc)) // tile).sum(axis=0)
+            bg = np.where((chk % 2)[..., None], 48, 40).astype(np.uint8)
             bg = np.dstack([bg, bg, bg])
             vis_crop = np.where(combined_crop[..., None], vis_crop, bg)
 
@@ -4991,8 +4987,8 @@ class LeafSegmenterGUI:
             tile = 16
             Hc, Wc = vis.shape[:2]
             if Hc > 0 and Wc > 0:
-                chk = np.indices((Hc, Wc)).sum(axis=0) // tile
-                bg = np.where((chk % 2)[..., None], 200, 160).astype(np.uint8)
+                chk = (np.indices((Hc, Wc)) // tile).sum(axis=0)
+                bg = np.where((chk % 2)[..., None], 48, 40).astype(np.uint8)
                 bg = np.dstack([bg, bg, bg])  # Make it 3-channel
                 # Composite: show image where mask is, checkerboard where not
                 vis = np.where(result_crop[..., None], vis, bg)
@@ -5023,6 +5019,8 @@ class LeafSegmenterGUI:
                             zoom: float = 1.0):
         """Draw an RGB array on a canvas."""
         canvas.delete("all")
+        canvas_w = canvas.winfo_width() if canvas.winfo_width() > 1 else canvas_w
+        canvas_h = canvas.winfo_height() if canvas.winfo_height() > 1 else canvas_h
 
         h, w = rgb_arr.shape[:2]
         if h == 0 or w == 0:
@@ -5030,8 +5028,8 @@ class LeafSegmenterGUI:
 
         # Calculate display size maintaining aspect ratio
         scale = min(canvas_w / w, canvas_h / h) * zoom
-        disp_w = int(w * scale)
-        disp_h = int(h * scale)
+        disp_w = max(1, int(w * scale))
+        disp_h = max(1, int(h * scale))
 
         # Resize
         resized = cv2.resize(rgb_arr, (disp_w, disp_h), interpolation=cv2.INTER_NEAREST)
@@ -5992,7 +5990,7 @@ class LeafSegmenterGUI:
                 "segmentation": mask_data["segmentation"].copy(),
                 "bbox": list(mask_data["bbox"]),
                 "area": mask_data["area"],
-                "meta": {"duplicated_from": idx}
+                "meta": {**dict(mask_data.get("meta") or {}), "duplicated_from": idx}
             }
             self.sr.masks.append(new_mask)
             new_indices.append(len(self.sr.masks) - 1)
@@ -6008,6 +6006,10 @@ class LeafSegmenterGUI:
 
     def refine_selected_masks(self):
         """Re-run segmentation on selected mask bboxes and add new masks (keeps originals)."""
+        if self.model_type_var.get() == "yolo":
+            messagebox.showinfo("SAM2 refinement", "Refine uses SAM2, not YOLO. You can edit YOLO masks directly, "
+                                "or explicitly select and load SAM2 to refine them.")
+            return
         if not self.sr or not self.sr.masks:
             messagebox.showwarning("No masks", "Run segmentation first.")
             return
@@ -6286,14 +6288,28 @@ class LeafSegmenterGUI:
     # Model Type Selection (SAM2 vs Custom Model)
     # =========================================================================
     def _on_model_type_change(self):
-        """Show/hide SAM2 or Custom Model options based on selection."""
+        """Switch controls only: do not load, unload, or mutate another backend."""
         mode = self.model_type_var.get()
-        if mode == "sam2":
-            self.sam2_frame.pack(fill="x")
-            self.tip_frame.pack_forget()
-        else:  # tip
-            self.sam2_frame.pack_forget()
-            self.tip_frame.pack(fill="x")
+        if hasattr(self, "target_use_tipseg"):
+            self.target_use_tipseg.set(mode == "tip")
+        for name, frame in (("sam2", self.sam2_frame), ("tip", self.tip_frame), ("yolo", self.yolo.frame)):
+            frame.pack_forget()
+            if name == mode:
+                frame.pack(fill="x")
+        if hasattr(self, "_sam_parameters_frame"):
+            self._sam_parameters_frame.pack_forget()
+            if mode == "sam2":
+                self._sam_parameters_frame.pack(fill="x", pady=(0, 8))
+        if hasattr(self.yolo, "parameters"):
+            self.yolo.parameters.pack_forget()
+            if mode == "yolo":
+                self.yolo.parameters.pack(fill="x", pady=(0, 8))
+        if hasattr(self, "_weights_label"):
+            self._refresh_weights_badge()
+
+    def _custom_backend_toggle(self):
+        self.model_type_var.set("tip" if self.target_use_tipseg.get() else "sam2")
+        self._on_model_type_change()
 
     def _browse_tip_model(self):
         """Browse for a tip model .pth file."""
@@ -6352,6 +6368,13 @@ class LeafSegmenterGUI:
         self.img_path = p
         self._update_file_label()
         cached = self._batch_mask_cache.get(p)
+        bundle_paths = getattr(self, "_batch_bundle_paths", {}) or {}
+        if cached is None and p in bundle_paths:
+            try:
+                cached = self._load_bundle_as_segresult(Path(bundle_paths[p]))
+                self._batch_mask_cache[p] = cached
+            except Exception as e:
+                print(f"[Load batch] failed to load {bundle_paths[p]}: {e}")
         if cached is not None:
             self.sr = cached
             self.img_orig = cached.img_color
@@ -6393,8 +6416,7 @@ class LeafSegmenterGUI:
 
     ##### Segment one image
     def _segment_sync_for_array(self, arr_rgb_uint8, apply_filter: bool = True):
-        arr_rgb_uint8 = self._apply_denoise(arr_rgb_uint8)
-        seg_img = self._enhance_pipeline(arr_rgb_uint8)
+        seg_img = self._apply_enhance_pipeline(arr_rgb_uint8)
 
         gen = self.build_mask_generator()
         masks = gen.generate(seg_img)
@@ -6408,289 +6430,80 @@ class LeafSegmenterGUI:
     ### batch segmenter
 
     def segment_all_batch(self):
-        if not self.batch_images:
-            # try to use dataset images if available
-            if getattr(self, "target_images_dir", None):
-                self._maybe_use_dataset_images_for_batch(self.target_images_dir, allow_empty=True)
-            if not self.batch_images:
-                messagebox.showwarning("No folder", "Open a folder or choose a dataset folder first.")
-                return
-
-        # Tip-only segmentation path (no SAM)
-        if bool(self.target_use_tipseg.get()):
-            if self.tipseg_model is None:
-                use_sam = messagebox.askyesno(
-                    "Tip model not loaded",
-                    "Tip model isn't loaded.\n\nUse SAM2 segmentation instead?",
-                )
-                if use_sam:
-                    self.target_use_tipseg.set(False)
-                else:
-                    messagebox.showwarning("No model", "Load the model first (Train Custom Model → Load Model).")
-                    return
-            if bool(self.target_use_tipseg.get()):
-                angle = float(self.rot_angle.get())
-                print(f"[Batch] TipSeg on {len(self.batch_images)} images with angle={angle:.2f}° …")
-                if not messagebox.askyesno(
-                    "Segment ALL (Tip)",
-                    f"Run the tip model on {len(self.batch_images)} images using current settings?\n\n"
-                    f"Results will be kept in memory. Use 'Save Batch…' to write to disk.",
-                ):
-                    return
-
-                meta = self.tipseg_meta or {}
-                input_size = int(meta.get("input_size", int(self.target_size_var.get() or 512)))
-                device = str(meta.get("device", self.target_device_var.get().strip() or "cpu"))
-                thr = float(self.target_tipseg_thresh.get())
-                min_area = int(self.target_tipseg_min_area.get())
-                keep_largest = bool(self.target_tipseg_keep_largest.get())
-                use_tiles = bool(self.tipseg_use_tiles.get())
-                tile_size = int(self.tipseg_tile_size.get())
-                stride = int(self.tipseg_stride.get())
-                color_guided = bool(self.tipseg_color_guided.get())
-                color_min_area = int(self.tipseg_color_min_area.get())
-                hue_low = int(self.tipseg_hue_low.get())
-                hue_high = int(self.tipseg_hue_high.get())
-                sat_min = int(self.tipseg_sat_min.get())
-                val_min = int(self.tipseg_val_min.get())
-                val_brown_max = int(self.tipseg_val_brown_max.get())
-                min_leaf_pct = float(self.tipseg_min_leaf_pct.get())
-                min_stress_pct = float(self.tipseg_min_stress_pct.get())
-                stop_after_first = bool(self.tipseg_stop_after_first.get())
-                remove_white = bool(self.tipseg_remove_white.get())
-                white_sat_max = int(self.tipseg_white_sat_max.get())
-                white_val_min = int(self.tipseg_white_val_min.get())
-                remove_green = bool(self.tipseg_remove_green.get())
-                green_hue_low = int(self.tipseg_green_hue_low.get())
-                green_hue_high = int(self.tipseg_green_hue_high.get())
-                green_sat_min = int(self.tipseg_green_sat_min.get())
-                green_val_min = int(self.tipseg_green_val_min.get())
-
-                total_masks = 0
-                for idx, p in enumerate(self.batch_images, 1):
-                    try:
-                        rgb = ensure_uint8_rgb(Image.open(p))
-                        if abs(angle) > 1e-6:
-                            rgb = self._rotate_any(rgb, angle)
-
-                        if use_tiles:
-                            mb = self._tipseg_sliding_window(
-                                rgb,
-                                input_size=input_size,
-                                device=device,
-                                threshold=thr,
-                                min_area=min_area,
-                                keep_largest=keep_largest,
-                                tile_size=tile_size,
-                                stride=stride,
-                                color_guided=color_guided,
-                                color_min_area=color_min_area,
-                                hue_low=hue_low,
-                                hue_high=hue_high,
-                                sat_min=sat_min,
-                                val_min=val_min,
-                                val_brown_max=val_brown_max,
-                                min_leaf_pct=min_leaf_pct,
-                                min_stress_pct=min_stress_pct,
-                                stop_after_first=stop_after_first,
-                                remove_white=remove_white,
-                                white_sat_max=white_sat_max,
-                                white_val_min=white_val_min,
-                                remove_green=remove_green,
-                                green_hue_low=green_hue_low,
-                                green_hue_high=green_hue_high,
-                                green_sat_min=green_sat_min,
-                                green_val_min=green_val_min,
-                            )
-                        else:
-                            from tip_segmenter_model import predict_tip_mask
-                            mb = predict_tip_mask(
-                                self.tipseg_model,
-                                rgb,
-                                input_size=input_size,
-                                device=device,
-                                threshold=thr,
-                                min_area=min_area,
-                                keep_largest=keep_largest,
-                            )
-                            if remove_white and mb is not None and mb.any():
-                                white = self._tipseg_white_mask(rgb, sat_max=white_sat_max, val_min=white_val_min)
-                                mb = mb & (~white)
-                            if remove_green and mb is not None and mb.any():
-                                green = self._tipseg_green_mask(
-                                    rgb,
-                                    hue_low=green_hue_low,
-                                    hue_high=green_hue_high,
-                                    sat_min=green_sat_min,
-                                    val_min=green_val_min,
-                                )
-                                mb = mb & (~green)
-
-                        masks = []
-                        if mb is not None and mb.any():
-                            mask_u8 = mb.astype(np.uint8)
-                            min_area = int(self.target_tipseg_min_area.get())
-                            keep_largest = bool(self.target_tipseg_keep_largest.get())
-                            comps = split_masks_by_cc([{"segmentation": mask_u8}], min_area=max(1, min_area))
-                            if keep_largest and comps:
-                                comps = [max(comps, key=lambda m: m.get("area", 0))]
-                            masks = []
-                            for m in comps:
-                                seg = m["segmentation"].astype(np.uint8)
-                                bbox, area = self._bbox_area_from_mask(seg)
-                                masks.append({
-                                    "segmentation": seg,
-                                    "area": float(area),
-                                    "bbox": bbox,
-                                    "predicted_iou": 1.0,
-                                    "stability_score": 1.0,
-                                    "meta": {"source": "tipseg"},
-                                })
-
-                        self._batch_mask_cache[p] = SegResult(
-                            masks=masks,
-                            img_color=rgb,
-                            img_seg=rgb,
-                            rotate_applied=self.chk_rotate.get()
-                        )
-                        total_masks += len(masks)
-                        print(f"  [{idx}/{len(self.batch_images)}] {Path(p).name}: {len(masks)} mask(s)")
-                    except Exception as e:
-                        print(f"  [skip] {p}: {e}")
-
-                messagebox.showinfo(
-                    "Batch done",
-                    f"Processed {len(self.batch_images)} images.\nTotal masks: {total_masks}\n\n"
-                    f"Results are cached in memory.\nUse 'Save Batch…' to write to disk.",
-                )
-                return
-
-        # Default: SAM2 batch segmentation
-        if self.sam2_model is None:
-            messagebox.showwarning("No model", "Load the SAM2 model first.")
-            return
-
-        # reuse the current rotation/params everywhere
-        angle = float(self.rot_angle.get())
-
-        # small progress dialog in terminal
-        print(f"[Batch] Processing {len(self.batch_images)} images with angle={angle:.2f}° …")
-
-        # optional simple “are you sure”
-        if not messagebox.askyesno("Segment ALL", f"Run SAM2 on {len(self.batch_images)} images using current settings?\n\nResults will be kept in memory. Use 'Save Batch…' to write to disk."):
-            return
-
-        total_masks = 0
-        filter_fallbacks = 0
-        for idx, p in enumerate(self.batch_images, 1):
-            try:
-                rgb = ensure_uint8_rgb(Image.open(p))
-                # apply the SAME rotation picked in the UI
-                if abs(angle) > 1e-6:
-                    rgb = self._rotate_any(rgb, angle)
-
-                masks, seg_img, color_img = self._segment_sync_for_array(rgb, apply_filter=True)
-                # If target filter wiped everything, fall back to raw masks
-                if (not masks) and bool(self.target_filter_enable.get()) and (self.target_filter_stats or self.target_clf is not None):
-                    masks, seg_img, color_img = self._segment_sync_for_array(rgb, apply_filter=False)
-                    filter_fallbacks += 1
-                # cache per-image outputs in memory
-                self._batch_mask_cache[p] = SegResult(
-                    masks=masks,
-                    img_color=color_img,
-                    img_seg=seg_img,
-                    rotate_applied=self.chk_rotate.get()
-                )
-
-                total_masks += len(masks)
-                print(f"  [{idx}/{len(self.batch_images)}] {Path(p).name}: {len(masks)} masks")
-
-            except Exception as e:
-                import traceback
-                print(f"  [skip] {p}: {e}")
-                traceback.print_exc()
-
-        msg = f"Processed {len(self.batch_images)} images.\nTotal masks: {total_masks}"
-        if filter_fallbacks:
-            msg += f"\nFilter fallback used on {filter_fallbacks} images."
-        msg += "\n\nResults are cached in memory.\nUse 'Save Batch…' to write to disk."
-        messagebox.showinfo("Batch done", msg)
+        return self.folder_exports.segment()
 
     def save_all_batch_results(self):
-        """Save cached batch masks to disk."""
-        if not self.batch_images:
-            messagebox.showwarning("No folder", "Open a folder or choose a dataset folder first.")
+        return self.folder_exports.save_cached()
+
+    def load_batch_results(self):
+        """Open a folder written by Save Batch (e.g. on Hazel) and browse it image by image."""
+        d = filedialog.askdirectory(title="Open batch results folder (contains batch_results.json)")
+        if not d:
             return
-        if not self._batch_mask_cache:
-            messagebox.showwarning("No cached masks", "Run Segment ALL first to cache results.")
+        root = Path(d)
+
+        bundles = []   # list of Path to *.mask_bundle.json
+        indexed = False
+        index_path = root / "batch_results.json"
+        if index_path.exists():
+            try:
+                with open(index_path, "r") as f:
+                    index = json.load(f)
+                indexed = isinstance(index.get("images"), list)
+                for item in index.get("images", []):
+                    b = root / item.get("bundle", "")
+                    if b.is_file():
+                        bundles.append(b)
+            except Exception as e:
+                print(f"[Load batch] could not read {index_path}: {e}")
+        if not bundles and not indexed:
+            # no index (or older save): look for bundles in the folder and one level down
+            bundles = sorted(root.glob("*.mask_bundle.json")) + sorted(root.glob("*/*.mask_bundle.json"))
+        if not bundles:
+            messagebox.showwarning(
+                "Load Batch Results",
+                ("No completed images in this run's index. Use Segment folder with the same output to resume.\n\n"
+                 if indexed else "No mask bundles (*.mask_bundle.json) found in that folder.\n\n") +
+                "Pick the folder you chose in 'Save Batch…' (the one with batch_results.json)."
+            )
             return
-        save_full, save_crop = self._get_mask_save_flags()
-        if not (save_full or save_crop):
-            messagebox.showwarning("Nothing to save", "Select at least one mask size: Full or Crop.")
-            return
 
-        out_root = filedialog.askdirectory(title="Choose output folder for batch masks")
-        if not out_root:
-            return
-        out_root = Path(out_root)
-        out_root.mkdir(parents=True, exist_ok=True)
+        # register bundles; each one is loaded lazily when you navigate to it
+        self._batch_mask_cache = {}
+        self._batch_bundle_paths = {}
+        keys = []
+        for b in bundles:
+            stem = b.name[:-len(".mask_bundle.json")]
+            img_png = b.parent / f"{stem}.image.png"
+            key = str(img_png if img_png.exists() else b)
+            self._batch_bundle_paths[key] = str(b)
+            keys.append(key)
 
-        total_masks = 0
-        for p in self.batch_images:
-            sr = self._batch_mask_cache.get(p)
-            if sr is None:
-                continue
-            masks = sr.masks or []
-            color_img = sr.img_color
+        self.img_path = None
+        self.sr = None
+        self.batch_dir = str(root)
+        self.batch_images = keys
+        self.batch_idx = 0
+        self._load_batch_index(0)
+        self.set_status(f"Loaded batch results: {len(keys)} images", "success")
 
-            stem = Path(p).stem
-            img_dir = out_root / stem
-            img_dir.mkdir(exist_ok=True, parents=True)
-
-            rows = []
-            erode_px = max(0, int(self.s_halo_erode.get())) if hasattr(self, "s_halo_erode") else 1
-            feather_px = max(0, int(self.s_halo_feather.get())) if hasattr(self, "s_halo_feather") else 2
-
-            for k, m in enumerate(masks, 1):
-                seg_bool = m["segmentation"].astype(bool)
-                bbox = m.get("bbox")
-                if not bbox or len(bbox) != 4:
-                    bbox, _ = self._bbox_area_from_mask(seg_bool)
-                mask_path = None
-                mask_crop_path = None
-                crop_path = img_dir / f"{stem}_crop_{k}.png"
-                if save_full:
-                    mask_path = img_dir / f"{stem}_{k}.png"
-                    save_binary_mask(seg_bool, mask_path)
-                if save_crop:
-                    x, y, w, h = map(int, bbox)
-                    x2, y2 = x + w, y + h
-                    x = max(0, x); y = max(0, y)
-                    x2 = min(seg_bool.shape[1], x2)
-                    y2 = min(seg_bool.shape[0], y2)
-                    mask_crop = seg_bool[y:y2, x:x2]
-                    mask_crop_path = img_dir / f"{stem}_{k}.mask.crop.png"
-                    save_binary_mask(mask_crop, mask_crop_path)
-                save_masked_crop_rgba(color_img, seg_bool, bbox, crop_path,
-                                      erode_px=erode_px, feather_px=feather_px)
-                rows.append({
-                    "mask_idx": k,
-                    "area_px": int(m["area"]),
-                    "bbox": list(map(int, bbox)) if bbox else [],
-                    "mask_png": str(mask_path or mask_crop_path) if (mask_path or mask_crop_path) else "",
-                    "mask_crop_png": str(mask_crop_path) if mask_crop_path else "",
-                    "crop_png": str(crop_path),
-                })
-
-            csv_path = img_dir / f"{stem}_mask_manifest.csv"
-            with open(csv_path, "w", newline="") as f:
-                import csv as _csv
-                w = _csv.DictWriter(f, fieldnames=["mask_idx","area_px","bbox","mask_png","mask_crop_png","crop_png"])
-                w.writeheader(); w.writerows(rows)
-
-            total_masks += len(masks)
-
-        messagebox.showinfo("Batch saved", f"Saved masks for {len(self.batch_images)} images.\nTotal masks: {total_masks}\n\nSaved under:\n{out_root}")
+    def _load_bundle_as_segresult(self, bundle_path: Path):
+        """Read one mask_bundle.json into a SegResult (used by Load Batch Results…)."""
+        base_img, seg_img, masks, _ = self._load_masks_from_json(Path(bundle_path))
+        if base_img is None:
+            if masks:
+                h, w = masks[0]["segmentation"].shape[:2]
+            else:
+                h, w = 256, 256
+            base_img = np.zeros((h, w, 3), dtype=np.uint8)
+        info = json.loads(Path(bundle_path).read_text())
+        return SegResult(
+            masks=masks,
+            img_color=base_img,
+            img_seg=seg_img if seg_img is not None else base_img,
+            rotate_applied=bool(info.get('rotate_applied', False)),
+            source_name=info.get('source_name') or Path(info.get('source_image') or '').name or None,
+        )
 
 
         
@@ -6957,9 +6770,13 @@ class LeafSegmenterGUI:
 
 
 
-    def show_image(self, arr):
+    def show_image(self, arr, *, measurement_context=False):
         # keep the raw image; the renderer handles fit/zoom/pan
         self._img_for_preview = arr
+        self._measurement_context = bool(measurement_context or
+            (self.sr is not None and (arr is self.sr.img_color or arr is self.sr.img_seg)))
+        if hasattr(self, "phenotypes"):
+            self.phenotypes.observe_result()
         if getattr(self, "_fit_mode", True):
             # when in Fit mode, always re-center
             self._pan = [0, 0]
@@ -7179,8 +6996,27 @@ class LeafSegmenterGUI:
         self._pan[1] += dy
         self._render_preview()
 
+    def _workspace_view(self, mode):
+        """Switch context without changing masks or the source image."""
+        if self.sr is not None:
+            if mode == "regions":
+                self.show_image(self._overlay_all_masks_colored(self.sr.img_color), measurement_context=True)
+            else:
+                self.show_image(self.sr.img_color)
+        elif self.img is not None:
+            self.show_image(self.img)
+
     def _render_preview(self):
+        if hasattr(self, 'roi_tools'):
+            self.roi_tools.sync()
+        if hasattr(self, "scale_tool"):
+            self.scale_tool.on_render()
+        if hasattr(self, "workspace"):
+            self.workspace.refresh_document()
         if getattr(self, "_img_for_preview", None) is None or self.canvas.winfo_width() <= 1:
+            if hasattr(self, "workspace"):
+                self.canvas.delete("workspace_grid")
+                self.workspace.draw_canvas_grid()
             return
         arr = self._img_for_preview
         H, W = arr.shape[:2]
@@ -7200,8 +7036,9 @@ class LeafSegmenterGUI:
         # keep a reference so Tk doesn't GC the image
         self.tk_img = ImageTk.PhotoImage(im)
         self.canvas.delete("all")
+        self.workspace.draw_canvas_grid()
         cx, cy = cw // 2 + self._pan[0], ch // 2 + self._pan[1]
-        self.canvas.create_image(cx, cy, image=self.tk_img, anchor="center")
+        self._tk_img_id = self.canvas.create_image(cx, cy, image=self.tk_img, anchor="center")
 
         # draw selection overlay on top (if any)
         self._draw_crop_overlay()
@@ -7225,6 +7062,12 @@ class LeafSegmenterGUI:
 
         # Color filter highlights (drawn on top of everything)
         color_filter.draw_highlights(self)
+        if hasattr(self, "measurement_overlay"):
+            self.measurement_overlay.draw()
+        if hasattr(self, 'roi_tools'):
+            self.roi_tools.draw()
+        if hasattr(self, "scale_tool"):
+            self.scale_tool.draw_overlay()
 
     
     # ---------- Crop helpers (INSIDE the class) ----------
@@ -7396,6 +7239,10 @@ class LeafSegmenterGUI:
         mode = (mode or "none").lower()
         if mode not in ("select", "deselect"):
             mode = "none"
+        if mode != "none" and hasattr(self, "scale_tool"):
+            self.scale_tool.cancel()
+        if mode != "none" and hasattr(self, "roi_tools"):
+            self.roi_tools.cancel()
         self._edit_mode.set(mode)
         # keep toolbar toggle in sync
         self._pick_mode.set(mode != "none")
@@ -7474,7 +7321,10 @@ class LeafSegmenterGUI:
         win.title("")
         win.transient(self.root)
         win.resizable(False, False)
-        win.overrideredirect(True)  # No title bar for modern look
+        try:
+            win.overrideredirect(True)  # Cosmetic; keep a normal window if unsupported.
+        except tk.TclError:
+            pass
         win.configure(bg=self.colors.get("bg_dark", "#1a2f1a"))
 
         frame = tk.Frame(win, bg=self.colors.get("bg_dark", "#1a2f1a"), padx=20, pady=15)
@@ -7556,7 +7406,7 @@ class LeafSegmenterGUI:
         hits = []
         # 1) Try exact hit-test on the segmentation mask
         for i, m in enumerate(self.sr.masks):
-            if i in getattr(self, "_pick_blacklist", set()):
+            if self._pick_blocked(i):
                 continue
             seg = m.get("segmentation")
             if seg is None:
@@ -7564,7 +7414,7 @@ class LeafSegmenterGUI:
             try:
                 if 0 <= y_img < seg.shape[0] and 0 <= x_img < seg.shape[1] and seg[y_img, x_img]:
                     a = m.get("area", 0)
-                    if full_mask_area and a >= 0.90 * full_mask_area:
+                    if full_mask_area and a >= 0.90 * full_mask_area and not self._is_yolo_mask(i):
                         # ignore near-full-image masks when picking
                         continue
                     hits.append((i, float(a)))
@@ -7578,7 +7428,7 @@ class LeafSegmenterGUI:
         # 2) Fallback: bbox hit-test (works even if segmentation isn't a numpy mask)
         hits = []
         for i, m in enumerate(self.sr.masks):
-            if i in getattr(self, "_pick_blacklist", set()):
+            if self._pick_blocked(i):
                 continue
             try:
                 x, y, w, h = map(int, m.get("bbox", (0, 0, 0, 0)))
@@ -7614,7 +7464,7 @@ class LeafSegmenterGUI:
         self._last_pick_candidates = candidates
         self._last_pick_xy = pt
         self._last_pick_cycle_idx = cycle_idx
-        if idx in getattr(self, "_pick_blacklist", set()):
+        if self._pick_blocked(idx):
             return
         if idx in self._picks:
             self._picks.remove(idx)
@@ -7646,12 +7496,12 @@ class LeafSegmenterGUI:
         try:
             self.lb.selection_clear(0, tk.END)
             for i in sorted(self._picks):
-                if i in getattr(self, "_pick_blacklist", set()):
+                if self._pick_blocked(i):
                     continue
                 if 0 <= i < self.lb.size():
                     self.lb.selection_set(i)
             if self._picks:
-                visible = [i for i in sorted(self._picks) if i not in getattr(self, "_pick_blacklist", set())]
+                visible = [i for i in sorted(self._picks) if not self._pick_blocked(i)]
                 if visible:
                     self.lb.see(visible[-1])
         finally:
@@ -7681,12 +7531,17 @@ class LeafSegmenterGUI:
             messagebox.showwarning("No image", "Open an image first.")
             return
 
+        # Explicit YOLO selection takes precedence over legacy custom-model flags.
+        if self.model_type_var.get() == "yolo":
+            self.yolo.segment()
+            return
+
         # Check if Custom Model mode is selected in the main Model panel
         use_tip_mode = (getattr(self, 'model_type_var', None) and
                         self.model_type_var.get() == "tip")
 
         # If enabled via checkbox OR model type selection, run tip-only segmentation (no SAM needed)
-        if use_tip_mode or bool(self.target_use_tipseg.get()):
+        if use_tip_mode:
             if self.tipseg_model is None:
                 self.set_status("No tip model loaded", "warning")
                 use_sam = messagebox.askyesno(
@@ -7703,7 +7558,7 @@ class LeafSegmenterGUI:
             # Re-check after potential fallback
             use_tip_mode = (getattr(self, 'model_type_var', None) and
                             self.model_type_var.get() == "tip")
-            if use_tip_mode or bool(self.target_use_tipseg.get()):
+            if use_tip_mode:
                 self._show_busy("Running tip segmentation…")
                 threading.Thread(target=self._tipseg_worker, daemon=True).start()
                 return
@@ -7737,14 +7592,15 @@ class LeafSegmenterGUI:
                 masks=masks,
                 img_color=self.img.copy(),
                 img_seg=seg_img,
-                rotate_applied=self.chk_rotate.get()
+                rotate_applied=self.chk_rotate.get(),
+                source_name=getattr(self.sr, 'source_name', None),
             )
 
             # Schedule GUI updates on main thread
             def _update_gui():
                 self.lb.delete(0, tk.END)
                 for i, m in enumerate(masks):
-                    self.lb.insert(tk.END, f"[{i:03d}] area={int(m['area'])} bbox={list(map(int, m['bbox']))}")
+                    self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px")
                 self.show_image(seg_img)
                 self._hide_busy()
                 if bool(self.target_filter_enable.get()) and (self.target_filter_stats or self.target_clf is not None):
@@ -7866,13 +7722,14 @@ class LeafSegmenterGUI:
                 masks=masks,
                 img_color=arr.copy(),
                 img_seg=arr.copy(),
-                rotate_applied=self.chk_rotate.get()
+                rotate_applied=self.chk_rotate.get(),
+                source_name=getattr(self.sr, 'source_name', None),
             )
 
             def _update_gui():
                 self.lb.delete(0, tk.END)
                 for i, m in enumerate(masks):
-                    self.lb.insert(tk.END, f"[{i:03d}] area={int(m['area'])} bbox={list(map(int, m['bbox']))}")
+                    self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px")
                 if masks:
                     # show overlay by default so the mask is visible
                     try:
@@ -8209,11 +8066,18 @@ class LeafSegmenterGUI:
             return
         idx = sel[-1]
 
+        if hasattr(self, 'measurement_overlay') and self.measurement_overlay.enabled.get():
+            # Keep source coordinates intact while inspecting annotated regions.
+            self.show_image(self.sr.img_color)
+            if hasattr(self, '_update_leaf_completion_preview'):
+                self._update_leaf_completion_preview(self.sr.masks[idx]['segmentation'].astype(bool), idx)
+            return
+
         # NEW: when the first list item is selected, show a colored overlay of ALL masks
-        if idx == 0:
+        if idx == 0 and not self._is_yolo_mask(idx):
             # Use the original color image as the base (so nothing about crops changes)
             colored = self._overlay_all_masks_colored(self.sr.img_color, alpha=0.45, outline=True)
-            self.show_image(colored)
+            self.show_image(colored, measurement_context=True)
             return
 
         # OLD behavior for any other item (keep your individual crop preview)
@@ -8233,7 +8097,7 @@ class LeafSegmenterGUI:
             crop = self.sr.img_color[y:y2, x:x2, :].copy()
         msk  = mask_bool[y:y2, x:x2]
 
-        # over checkerboard (unchanged)
+        # Composite transparency over a quiet, square checkerboard.
         alpha = (msk.astype(np.uint8) * 255)[..., None]
         rgba  = np.dstack([crop, alpha])
         tile  = 16
@@ -8242,8 +8106,8 @@ class LeafSegmenterGUI:
             # nothing to show
             self.show_image(crop)  # or return
             return
-        chk = np.indices((Hc, Wc)).sum(axis=0) // tile
-        bg  = np.where((chk % 2)[..., None], 200, 160).astype(np.uint8)
+        chk = (np.indices((Hc, Wc)) // tile).sum(axis=0)
+        bg  = np.where((chk % 2)[..., None], 48, 40).astype(np.uint8)
         a   = alpha.astype(np.float32) / 255.0
         comp = (rgba[..., :3] * a + bg * (1 - a)).astype(np.uint8)
 
@@ -8283,82 +8147,8 @@ class LeafSegmenterGUI:
 
     # ---- Save selected ----
     def save_selected(self):
-        if not self.sr:
-            messagebox.showwarning("Nothing to save", "Run segmentation first.")
-            return
-        sel = self.lb.curselection()
-        if not sel:
-            messagebox.showwarning("No selection", "Select one or more masks in the list.")
-            return
-        out_dir = filedialog.askdirectory(title="Choose output folder")
-        if not out_dir:
-            return
-        out = Path(out_dir)
-        out.mkdir(parents=True, exist_ok=True)
+        return self.save_selected_masks()
 
-        rows = []
-        erode_px = 1
-        feather_px = 2
-        close_iters = 1
-
-        for idx in sel:
-            m = self.sr.masks[idx]
-            mask_bool = m["segmentation"].astype(bool)
-
-            if close_iters > 0:
-                k = np.ones((3, 3), np.uint8)
-                mask_bool = cv2.morphologyEx(mask_bool.astype(np.uint8), cv2.MORPH_CLOSE, k, iterations=close_iters).astype(bool)
-
-            bbox = m["bbox"]
-            base = f"mask_{idx:03d}"
-            mask_path = out / f"{base}.png"
-            crop_path = out / f"crop_{idx:03d}.png"
-            save_binary_mask(mask_bool, mask_path)
-            save_masked_crop_rgba(self.sr.img_color, mask_bool, bbox, crop_path, erode_px=erode_px, feather_px=feather_px)
-
-            rows.append({
-                "mask_idx": int(idx),
-                "area_px": int(m["area"]),
-                "bbox": list(map(int, m["bbox"])),
-                "mask_png": str(mask_path),
-                "crop_png": str(crop_path),
-            })
-
-        csv_path = out / "mask_manifest.csv"
-        with open(csv_path, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["mask_idx","area_px","bbox","mask_png","crop_png"])
-            writer.writeheader()
-            writer.writerows(rows)
-        messagebox.showinfo("Saved", f"Saved {len(rows)} items to:\n{out}\n\nManifest: {csv_path}")
-
-    def save_selected_masks(self):
-        # Reuse your existing save_selected()
-        return self.save_selected()
-
-    def save_all_masks(self):
-        if not self.sr or not self.sr.masks:
-            messagebox.showwarning("Nothing to save", "Run segmentation first.")
-            return
-        # select everything, save, then restore selection
-        old = self.lb.curselection()
-        self.lb.selection_clear(0, tk.END)
-        self.lb.selection_set(0, tk.END)
-        try:
-            self.save_selected()
-        finally:
-            self.lb.selection_clear(0, tk.END)
-            for i in old:
-                self.lb.selection_set(i)
-
-    def export_individual_phenotypes(self):
-        # hook you’ll fill in with the per-segment metrics export
-        messagebox.showinfo("Phenotypes", "Individual phenotypes export (to be implemented).")
-
-    def export_joint_phenotypes(self):
-        # hook you’ll fill in with the combined metrics export
-        messagebox.showinfo("Phenotypes", "Joint phenotypes export (to be implemented).")
-
-    # ---------- phenotype flag collector ----------
     def _phen_flags(self):
         """Return which groups are enabled."""
         all_on = bool(self.ph_all.get())
@@ -8375,20 +8165,9 @@ class LeafSegmenterGUI:
         )
 
     def _get_mask_save_flags(self):
-        """Return (save_full, save_crop) mask size options."""
-        save_full = True
-        save_crop = False
-        try:
-            save_full = bool(self.save_mask_full.get())
-        except Exception:
-            pass
-        try:
-            save_crop = bool(self.save_mask_crop.get())
-        except Exception:
-            pass
-        return save_full, save_crop
+        """Full and cropped masks are an inseparable export pair."""
+        return True, True
 
-    # ---------- mask/crop extraction for an index ----------
     def _mask_and_rgb_for_idx(self, idx: int):
         """Return (rgb_crop, mask_crop_bool, bbox) for mask index."""
         m = self.sr.masks[idx]
@@ -8401,176 +8180,17 @@ class LeafSegmenterGUI:
 
     # ---------- measure one mask according to flags ----------
     def _measure_one_mask(self, idx: int, flags: dict):
-        rgb, mask, bbox = self._mask_and_rgb_for_idx(idx)
-        res = {}
-        geom_mask = mask.astype(bool)
-        color_mask = geom_mask.copy()
-
-        mrec = self.sr.masks[idx]; meta = mrec.get("meta", {})
-        ext_full = meta.get("extended_bool")
-        if ext_full is not None:
-            x, y, w, h = map(int, mrec["bbox"]); x2, y2 = x+w, y+h
-            ext_crop = (ext_full.astype(np.uint8) > 0)[y:y2, x:x2]
-            if ext_crop.shape == color_mask.shape:
-                color_mask = np.logical_and(color_mask, ~ext_crop)
-        if color_mask.sum() == 0:
-            color_mask = geom_mask
-
-        if flags.get("area"):
-            res["area_px2"] = int(geom_mask.sum())
-        if flags.get("comp"):
-            try:
-                cc = cv2.connectedComponents(geom_mask.astype(np.uint8), connectivity=8)[0] - 1
-                res["components"] = int(max(cc, 0))
-            except Exception:
-                res["components"] = 0
-        if flags.get("length") or flags.get("width"):
-            maj, minw, axis_w, axis_h = _pca_major_minor(geom_mask)
-            if flags.get("length"): res["length_major_px"] = round(maj, 2)
-            if flags.get("width"):  res["width_minor_px"]  = round(minw, 2)
-            paper = _length_width_after_deskew(geom_mask)
-            if flags.get("length"):
-                res["length_bbox_px"]   = round(paper["length_px"], 2)
-                res["deskew_angle_deg"] = round(paper["angle_deg"], 2)
-            if flags.get("width"):
-                res["width_row_max_px"] = round(paper["width_px_max"], 2)
-                res["width_row_p95_px"] = round(paper["width_px_p95"], 2)
-            if flags.get("width"):  res["axis_width_px"]  = int(axis_w)
-            if flags.get("length"): res["axis_height_px"] = int(axis_h)
-
-        if flags.get("shape"):
-            area = float(geom_mask.sum())
-            perim = 0.0
-            hull_area = 0.0
-            hull_perim = 0.0
-            try:
-                m8 = (geom_mask.astype(np.uint8) * 255)
-                cnts, _ = cv2.findContours(m8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                if cnts:
-                    cnt = max(cnts, key=cv2.contourArea)
-                    perim = float(cv2.arcLength(cnt, True))
-                    hull = cv2.convexHull(cnt)
-                    hull_area = float(cv2.contourArea(hull))
-                    hull_perim = float(cv2.arcLength(hull, True))
-            except Exception:
-                pass
-
-            bbox_area = float(bbox[2] * bbox[3]) if bbox else 0.0
-            solidity = (area / hull_area) if hull_area > 0 else 0.0
-            extent = (area / bbox_area) if bbox_area > 0 else 0.0
-            circularity = (4.0 * math.pi * area / (perim * perim)) if perim > 0 else 0.0
-            equiv_d = (math.sqrt(4.0 * area / math.pi)) if area > 0 else 0.0
-
-            res.update({
-                "perimeter_px": round(perim, 2),
-                "hull_area_px2": round(hull_area, 2),
-                "hull_perimeter_px": round(hull_perim, 2),
-                "solidity": round(solidity, 4),
-                "extent": round(extent, 4),
-                "circularity": round(circularity, 4),
-                "equiv_diameter_px": round(equiv_d, 2),
-            })
-
-        if flags.get("color"):
-            R, G, B = _color_stats(rgb, color_mask)
-            res.update({
-                "mean_R": round(R["mean"],3), "mean_G": round(G["mean"],3), "mean_B": round(B["mean"],3),
-                "median_R": round(R["median"],3), "median_G": round(G["median"],3), "median_B": round(B["median"],3),
-                "sum_R": round(R["sum"],1), "sum_G": round(G["sum"],1), "sum_B": round(B["sum"],1),
-                "std_R": round(R["std"],3), "std_G": round(G["std"],3), "std_B": round(B["std"],3),
-            })
-            if flags.get("veg"):
-                # vegetation indices (masked pixels only)
-                cm = _ensure_mask_2d(color_mask)
-                if cm is not None:
-                    cm = _resize_mask_to_image(cm, rgb)
-                if cm is not None and cm.any():
-                    r = rgb[..., 0].astype(np.float32)[cm]
-                    g = rgb[..., 1].astype(np.float32)[cm]
-                    b = rgb[..., 2].astype(np.float32)[cm]
-                    exg = 2 * g - r - b
-                    exr = 1.4 * r - g
-                    exgr = exg - exr
-                    denom = (2 * g + r + b)
-                    gli = np.divide((2 * g - r - b), denom, out=np.zeros_like(denom), where=denom != 0)
-                    green_frac = np.mean((g > r) & (g > b)) if g.size else 0.0
-                    res.update({
-                        "exg_mean": round(float(np.mean(exg)), 3),
-                        "exr_mean": round(float(np.mean(exr)), 3),
-                        "exgr_mean": round(float(np.mean(exgr)), 3),
-                        "gli_mean": round(float(np.mean(gli)), 4),
-                        "green_frac": round(float(green_frac), 4),
-                    })
-        if flags.get("hsv"):
-            Hstats, Sstats, Vstats = _color_stats_hsv(rgb, color_mask)
-            res.update({
-                "mean_H": round(Hstats["mean"],3), "mean_S": round(Sstats["mean"],3), "mean_V": round(Vstats["mean"],3),
-                "median_H": round(Hstats["median"],3), "median_S": round(Sstats["median"],3), "median_V": round(Vstats["median"],3),
-                "sum_H": round(Hstats["sum"],1), "sum_S": round(Sstats["sum"],1), "sum_V": round(Vstats["sum"],1),
-                "std_H": round(Hstats["std"],3), "std_S": round(Sstats["std"],3), "std_V": round(Vstats["std"],3),
-            })
-            if flags.get("hsvvar"):
-                res.update({
-                    "var_H": round(float(Hstats["std"]) ** 2, 4),
-                    "var_S": round(float(Sstats["std"]) ** 2, 4),
-                })
-        return res
+        record = self.sr.masks[idx]
+        scale = self.phenotypes.scale_for(self.img_path) if hasattr(self, "phenotypes") else None
+        return phenotype_metrics.compute_traits(self.sr.img_color, record["segmentation"], flags,
+                                                 pixels_per_mm=scale, metadata=record.get("meta"))
 
 
 
     # ---------- common mask saver ----------
     def _export_masks(self, indices, out_dir: Path, crop_dir: Path | None = None):
-        """Save mask PNG + RGBA crop for given indices. Returns manifest rows."""
-        base_name = Path(self.img_path).stem if self.img_path else "Image"
-        rows = []
-        erode_px = 1
-        feather_px = 2
-        close_iters = int(self.s_close_iters.get() if hasattr(self, "s_close_iters") else 0)
-        save_full, save_crop = self._get_mask_save_flags()
-        crop_dir = crop_dir or out_dir
-        crop_dir.mkdir(parents=True, exist_ok=True)
-
-        for k, idx in enumerate(indices, start=1):
-            m = self.sr.masks[idx]
-            mask_bool = m["segmentation"].astype(bool)
-
-            if close_iters > 0:
-                k3 = np.ones((3, 3), np.uint8)
-                mask_bool = cv2.morphologyEx(mask_bool.astype(np.uint8), cv2.MORPH_CLOSE, k3,
-                                             iterations=close_iters).astype(bool)
-
-            bbox = m.get("bbox")
-            if not bbox or len(bbox) != 4:
-                bbox, _ = self._bbox_area_from_mask(mask_bool)
-            seg_id = f"{base_name}_{k}"          # 1-based numbering
-            mask_path = None
-            mask_crop_path = None
-            crop_path = crop_dir / f"{seg_id}.crop.png"
-            if save_full:
-                mask_path = out_dir / f"{seg_id}.mask.png"
-                save_binary_mask(mask_bool, mask_path)
-            if save_crop:
-                x, y, w, h = map(int, bbox)
-                x2, y2 = x + w, y + h
-                x = max(0, x); y = max(0, y)
-                x2 = min(mask_bool.shape[1], x2)
-                y2 = min(mask_bool.shape[0], y2)
-                mask_crop = mask_bool[y:y2, x:x2]
-                mask_crop_path = out_dir / f"{seg_id}.mask.crop.png"
-                save_binary_mask(mask_crop, mask_crop_path)
-            save_masked_crop_rgba(self.sr.img_color, mask_bool, bbox, crop_path,
-                                  erode_px=erode_px, feather_px=feather_px)
-
-            rows.append({
-                "file": base_name,
-                "segment_id": seg_id,
-                "mask_png": str(mask_path or mask_crop_path) if (mask_path or mask_crop_path) else "",
-                "mask_crop_png": str(mask_crop_path) if mask_crop_path else "",
-                "crop_png": str(crop_path),
-                "area_px2": int(m["area"]),
-                "bbox": list(map(int, bbox)) if bbox else [],
-            })
-        return rows
+        return mask_exports.write_records(self.sr, str(self.img_path or ''), list(indices), out_dir,
+                                           self.folder_exports.options(), crop_dir)
 
     def _parse_bbox_field(self, bbox_val):
         if bbox_val is None:
@@ -8617,51 +8237,11 @@ class LeafSegmenterGUI:
             q = cand
         return q
 
-    def _save_mask_bundle_manifest(self, out_dir: Path, rows: list, base_name: str, rel_base: Path | None = None):
-        image_png = None
-        segmented_png = None
-        try:
-            if self.sr and self.sr.img_color is not None:
-                image_png = out_dir / f"{base_name}.image.png"
-                cv2.imwrite(str(image_png), cv2.cvtColor(self.sr.img_color, cv2.COLOR_RGB2BGR))
-            if self.sr and self.sr.img_seg is not None:
-                segmented_png = out_dir / f"{base_name}.segmented.png"
-                cv2.imwrite(str(segmented_png), cv2.cvtColor(self.sr.img_seg, cv2.COLOR_RGB2BGR))
-        except Exception:
-            pass
-
-        rel_base = rel_base or out_dir
-
-        def _rel(p):
-            try:
-                return str(Path(p).relative_to(rel_base))
-            except Exception:
-                return str(p)
-
-        masks = []
-        for r in rows:
-            masks.append({
-                "segment_id": r.get("segment_id") or r.get("mask_idx"),
-                "mask_png": _rel(r.get("mask_png")) if r.get("mask_png") else "",
-                "mask_crop_png": _rel(r.get("mask_crop_png")) if r.get("mask_crop_png") else "",
-                "crop_png": _rel(r.get("crop_png")) if r.get("crop_png") else "",
-                "area_px2": r.get("area_px2") or r.get("area_px"),
-                "bbox": r.get("bbox"),
-            })
-
-        bundle = {
-            "version": 1,
-            "source_image": str(self.img_path) if self.img_path else "",
-            "image_png": _rel(image_png) if image_png else "",
-            "segmented_png": _rel(segmented_png) if segmented_png else "",
-            "rotate_applied": bool(self.sr.rotate_applied) if self.sr else False,
-            "masks": masks,
-        }
-
-        bundle_path = out_dir / f"{base_name}.mask_bundle.json"
-        with open(bundle_path, "w") as f:
-            json.dump(bundle, f, indent=2)
-        return bundle_path
+    def _save_mask_bundle_manifest(self, out_dir: Path, rows: list, base_name: str, rel_base=None,
+                                   sr=None, source_image=None):
+        # Paths are always relative to the bundle itself, including sibling crop directories.
+        return mask_exports.write_bundle(out_dir, rows, base_name, sr if sr is not None else self.sr,
+                                          source_image if source_image is not None else self.img_path)
 
     def _prompt_for_base_image(self):
         p = filedialog.askopenfilename(
@@ -8698,35 +8278,15 @@ class LeafSegmenterGUI:
 
         masks = []
         for item in data.get("masks", []):
-            mask_path = self._resolve_manifest_path(
-                base_dir,
-                item.get("mask_png") or item.get("mask") or item.get("mask_crop_png")
-            )
-            if not mask_path or not mask_path.exists():
-                continue
-            mask_u8 = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
-            if mask_u8 is None:
-                continue
-            mask_bool = mask_u8 > 0
-
-            bbox = self._parse_bbox_field(item.get("bbox"))
-            if base_img is not None and mask_bool.shape != base_img.shape[:2]:
-                if bbox and mask_bool.shape == (int(bbox[3]), int(bbox[2])):
-                    full = np.zeros(base_img.shape[:2], dtype=bool)
-                    x, y, w, h = map(int, bbox)
-                    full[y:y+h, x:x+w] = mask_bool
-                    mask_bool = full
-
-            if bbox is None or len(bbox) != 4:
-                bbox, area = self._bbox_area_from_mask(mask_bool)
-            else:
-                area = float(item.get("area_px2") or item.get("area_px") or mask_bool.sum())
+            mask_bool, mask_path = mask_exports.read_mask(item, base_dir, base_img.shape if base_img is not None else None)
+            bbox, area = self._bbox_area_from_mask(mask_bool)
 
             masks.append({
                 "segmentation": mask_bool.astype(np.uint8),
                 "bbox": bbox,
                 "area": float(area),
-                "meta": {"loaded_from": str(mask_path)},
+                "meta": {**(item.get("meta") or {}), **self._restore_geometry_metadata(item, base_dir, mask_bool.shape),
+                         "loaded_from": str(mask_path)},
             })
 
         return base_img, seg_img, masks, base_img_path
@@ -8759,152 +8319,55 @@ class LeafSegmenterGUI:
 
         masks = []
         for item in rows:
-            mask_path = self._resolve_manifest_path(
-                base_dir,
-                item.get("mask_png") or item.get("mask") or item.get("mask_crop_png")
-            )
-            if not mask_path or not mask_path.exists():
-                continue
-            mask_u8 = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
-            if mask_u8 is None:
-                continue
-            mask_bool = mask_u8 > 0
-
-            bbox = self._parse_bbox_field(item.get("bbox"))
-            if base_img is not None and mask_bool.shape != base_img.shape[:2]:
-                if bbox and mask_bool.shape == (int(bbox[3]), int(bbox[2])):
-                    full = np.zeros(base_img.shape[:2], dtype=bool)
-                    x, y, w, h = map(int, bbox)
-                    full[y:y+h, x:x+w] = mask_bool
-                    mask_bool = full
-
-            if bbox is None or len(bbox) != 4:
-                bbox, area = self._bbox_area_from_mask(mask_bool)
-            else:
-                area = float(item.get("area_px2") or item.get("area_px") or mask_bool.sum())
+            mask_bool, mask_path = mask_exports.read_mask(item, base_dir, base_img.shape if base_img is not None else None)
+            bbox, area = self._bbox_area_from_mask(mask_bool)
 
             masks.append({
                 "segmentation": mask_bool.astype(np.uint8),
                 "bbox": bbox,
                 "area": float(area),
-                "meta": {"loaded_from": str(mask_path)},
+                "meta": {
+                    "loaded_from": str(mask_path),
+                    **self._restore_geometry_metadata(item, base_dir, mask_bool.shape),
+                    **({"source": item["model_source"],
+                        "class_id": int(item["class_id"]) if item.get("class_id") else None,
+                        "class_name": item.get("class_name", ""),
+                        "confidence": float(item["confidence"]) if item.get("confidence") else None,
+                        "model": item.get("model_weights", "")}
+                       if item.get("model_source") else {}),
+                },
             })
 
         return base_img, seg_img, masks, base_img_path
 
     # ---------- UI actions: save masks ----------
     def save_all_masks(self):
-        if not self.sr:
+        if self.sr is None:
             messagebox.showwarning("Nothing to save", "Run segmentation first.")
             return
-        save_full, save_crop = self._get_mask_save_flags()
-        if not (save_full or save_crop):
-            messagebox.showwarning("Nothing to save", "Select at least one mask size: Full or Crop.")
-            return
-        out = filedialog.askdirectory(title="Choose output folder")
-        if not out: return
-        out_dir = Path(out); out_dir.mkdir(parents=True, exist_ok=True)
-
-        idxs = list(range(len(self.sr.masks)))
-        rows = self._export_masks(idxs, out_dir)
-
-        # optional manifest
-        csv_path = out_dir / "mask_manifest.csv"
-        with open(csv_path, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["file","segment_id","mask_png","mask_crop_png","crop_png","area_px2","bbox"])
-            writer.writeheader(); writer.writerows(rows)
-
-        base_name = Path(self.img_path).stem if self.img_path else "Image"
-        bundle_path = self._save_mask_bundle_manifest(out_dir, rows, base_name)
-
-        messagebox.showinfo(
-            "Saved",
-            f"Exported {len(rows)} masks to:\n{out_dir}\n\nBundle: {bundle_path}"
-        )
+        return self.folder_exports.save_current(list(range(len(self.sr.masks))))
 
     def save_selected_masks(self):
-        if not self.sr:
+        if self.sr is None:
             messagebox.showwarning("Nothing to save", "Run segmentation first.")
             return
-        save_full, save_crop = self._get_mask_save_flags()
-        if not (save_full or save_crop):
-            messagebox.showwarning("Nothing to save", "Select at least one mask size: Full or Crop.")
-            return
-        sel = list(self.lb.curselection())
-        if not sel:
-            if messagebox.askyesno("No selection", "No segments selected. Save ALL instead?"):
+        indices = list(self.lb.curselection())
+        if not indices:
+            if messagebox.askyesno("No selection", "No regions selected. Save all instead?"):
                 return self.save_all_masks()
             return
-        out = filedialog.askdirectory(title="Choose output folder")
-        if not out: return
-        out_dir = Path(out); out_dir.mkdir(parents=True, exist_ok=True)
-
-        rows = self._export_masks(sel, out_dir)
-
-        csv_path = out_dir / "mask_manifest_selected.csv"
-        with open(csv_path, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["file","segment_id","mask_png","mask_crop_png","crop_png","area_px2","bbox"])
-            writer.writeheader(); writer.writerows(rows)
-
-        base_name = Path(self.img_path).stem if self.img_path else "Image"
-        bundle_path = self._save_mask_bundle_manifest(out_dir, rows, base_name)
-
-        messagebox.showinfo(
-            "Saved",
-            f"Exported {len(rows)} selected masks to:\n{out_dir}\n\nBundle: {bundle_path}"
-        )
+        return self.folder_exports.save_current(indices)
 
     def save_all_outputs(self):
-        if not self.sr:
+        if self.sr is None:
             messagebox.showwarning("Nothing to save", "Run segmentation first.")
             return
-        save_full, save_crop = self._get_mask_save_flags()
-        if not (save_full or save_crop):
-            messagebox.showwarning("Nothing to save", "Select at least one mask size: Full or Crop.")
-            return
-        flags = self._phen_flags()
-
-        sel = list(self.lb.curselection())
-        idxs = sel if sel else list(range(len(self.sr.masks)))
-        if not sel:
-            if not messagebox.askyesno("No selection", "No segments selected. Export ALL segments?"):
+        indices = list(self.lb.curselection())
+        if not indices:
+            if not messagebox.askyesno("No selection", "Export all regions with phenotype tables?"):
                 return
-
-        out_root = filedialog.askdirectory(title="Choose output folder")
-        if not out_root:
-            return
-        root = Path(out_root)
-        phen_dir = root / "phenotypes"
-        seg_dir = root / "segments"
-        mask_dir = root / "masks"
-        phen_dir.mkdir(parents=True, exist_ok=True)
-        seg_dir.mkdir(parents=True, exist_ok=True)
-        mask_dir.mkdir(parents=True, exist_ok=True)
-
-        rows = self._export_masks(idxs, mask_dir, crop_dir=seg_dir)
-
-        csv_path = mask_dir / "mask_manifest.csv"
-        with open(csv_path, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["file","segment_id","mask_png","mask_crop_png","crop_png","area_px2","bbox"])
-            writer.writeheader(); writer.writerows(rows)
-
-        base_name = Path(self.img_path).stem if self.img_path else "Image"
-        bundle_path = self._save_mask_bundle_manifest(mask_dir, rows, base_name, rel_base=root)
-
-        ind_csv = phen_dir / f"{base_name}_phenotypes_individual.csv"
-        joint_csv = phen_dir / f"{base_name}_phenotypes_joint.csv"
-        self._write_individual_phenotypes(idxs, flags, ind_csv)
-        self._write_joint_phenotypes(idxs, flags, joint_csv)
-
-        messagebox.showinfo(
-            "Saved",
-            "Saved outputs to:\n"
-            f"{root}\n\n"
-            f"Phenotypes: {phen_dir}\n"
-            f"Segments: {seg_dir}\n"
-            f"Masks + bundle: {mask_dir}\n\n"
-            f"Bundle: {bundle_path}"
-        )
+            indices = list(range(len(self.sr.masks)))
+        return self.folder_exports.save_current(indices, phenotypes=True)
 
     def load_masks(self):
         p = filedialog.askopenfilename(
@@ -8945,7 +8408,8 @@ class LeafSegmenterGUI:
             masks=masks,
             img_color=base_img,
             img_seg=seg_img,
-            rotate_applied=False
+            rotate_applied=False,
+            source_name=mask_exports.manifest_source_name(path),
         )
 
         if hasattr(self, "_picks"):
@@ -8992,120 +8456,25 @@ class LeafSegmenterGUI:
     def _write_individual_phenotypes(self, idxs, flags, out_csv):
         base_name = Path(self.img_path).stem if self.img_path else "Image"
         rows = []
-        for j, idx in enumerate(idxs, start=1):
-            r = {"FileName": base_name, "Segment": f"{base_name}_{j}"}
-            r.update(self._measure_one_mask(idx, flags))
-            rows.append(r)
-
-        # headers: stable order
-        cols = ["FileName","Segment"]
-        if flags["area"]:   cols += ["area_px2"]
-        if flags["length"]: cols += ["length_major_px","length_bbox_px","deskew_angle_deg","axis_height_px"]
-        if flags["width"]:  cols += ["width_minor_px","width_row_max_px","width_row_p95_px","axis_width_px"]
-        if flags["shape"]:  cols += ["perimeter_px","hull_area_px2","hull_perimeter_px","solidity",
-                                     "extent","circularity","equiv_diameter_px"]
-        if flags["comp"]:   cols += ["components"]
-        if flags["color"]:  cols += ["mean_R","mean_G","mean_B","median_R","median_G","median_B",
-                                     "sum_R","sum_G","sum_B","std_R","std_G","std_B"]
-        if flags["veg"]:    cols += ["exg_mean","exr_mean","exgr_mean","gli_mean","green_frac"]
-        if flags["hsv"]:    cols += ["mean_H","mean_S","mean_V","median_H","median_S","median_V",
-                                     "sum_H","sum_S","sum_V","std_H","std_S","std_V"]
-        if flags["hsvvar"]: cols += ["var_H","var_S"]
-
-        with open(out_csv, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=cols)
-            writer.writeheader(); writer.writerows(rows)
+        scale = self.phenotypes.scale_for(self.img_path) if hasattr(self, "phenotypes") else None
+        for idx in idxs:
+            row = phenotype_metrics.measure_record(self.sr.img_color, self.sr.masks[idx], idx,
+                                                   str(self.img_path or ""), flags, scale)
+            # Match the original mask-list index, not the selected subset ordinal.
+            row["Segment"] = segment_name(self.sr.source_name or self.img_path, idx)
+            row["FileName"] = image_name(self.sr.source_name or self.img_path)
+            rows.append(row)
+        phenotype_metrics.write_rows(rows, out_csv)
 
     def _write_joint_phenotypes(self, idxs, flags, out_csv):
-        # accumulate
-        agg = {}
-        n = len(idxs)
-        for idx in idxs:
-            r = self._measure_one_mask(idx, flags)
-            for k, v in r.items():
-                if isinstance(v, (int, float)):
-                    agg[k] = agg.get(k, 0.0) + float(v)
-
-        base_name = Path(self.img_path).stem if self.img_path else "Image"
-        row = {"FileName": base_name, "n_segments": n}
-
-        # write sums and means for numeric fields selected
-        def _emit(name):
-            if name in agg:
-                row[name + "_total"] = round(agg[name], 3)
-                row[name + "_mean"]  = round(agg[name] / max(1, n), 3)
-
-        if flags["area"]:
-            _emit("area_px2")
-
-        if flags["length"]:
-            for key in ("length_major_px", "length_bbox_px", "axis_height_px"):
-                _emit(key)
-
-        if flags["width"]:
-            for key in ("width_minor_px", "width_row_max_px", "width_row_p95_px", "axis_width_px"):
-                _emit(key)
-
-        if flags["shape"]:
-            for key in ("perimeter_px","hull_area_px2","hull_perimeter_px","solidity",
-                        "extent","circularity","equiv_diameter_px"):
-                _emit(key)
-
-        if flags["comp"]:
-            _emit("components")
-
-        if flags["color"]:
-            # for color stats, averaging the means makes sense; sums we also sum/mean
-            for key in ("mean_R","mean_G","mean_B","median_R","median_G","median_B",
-                        "sum_R","sum_G","sum_B","std_R","std_G","std_B"):
-                if key in agg:
-                    row[key + "_mean"]  = round(agg[key]/max(1,n), 3)
-                    row[key + "_total"] = round(agg[key], 3)
-        if flags["veg"]:
-            for key in ("exg_mean","exr_mean","exgr_mean","gli_mean","green_frac"):
-                if key in agg:
-                    row[key + "_mean"]  = round(agg[key]/max(1,n), 4)
-                    row[key + "_total"] = round(agg[key], 4)
-        if flags["hsv"]:
-            for key in ("mean_H","mean_S","mean_V","median_H","median_S","median_V",
-                        "sum_H","sum_S","sum_V","std_H","std_S","std_V"):
-                if key in agg:
-                    row[key + "_mean"]  = round(agg[key]/max(1,n), 3)
-                    row[key + "_total"] = round(agg[key], 3)
-        if flags["hsvvar"]:
-            for key in ("var_H","var_S"):
-                if key in agg:
-                    row[key + "_mean"]  = round(agg[key]/max(1,n), 4)
-                    row[key + "_total"] = round(agg[key], 4)
-
-        # column order
-        cols = ["FileName","n_segments"]
-        for group in (("area_px2",), 
-                      ("length_major_px","length_bbox_px","axis_height_px"),
-                      ("width_minor_px","width_row_max_px","width_row_p95_px","axis_width_px")):
-            for k in group:
-                if k+"_total" in row:
-                    cols += [k+"_total", k+"_mean"]
-        for k in ("perimeter_px","hull_area_px2","hull_perimeter_px","solidity",
-                  "extent","circularity","equiv_diameter_px","components",
-                  "exg_mean","exr_mean","exgr_mean","gli_mean","green_frac",
-                  "var_H","var_S"):
-            if k+"_total" in row:
-                cols += [k+"_total", k+"_mean"]
-        if "mean_R_mean" in {k for k in row}:  # color included
-            for k in ("mean_R","mean_G","mean_B","median_R","median_G","median_B",
-                      "sum_R","sum_G","sum_B","std_R","std_G","std_B"):
-                if k+"_mean" in row:
-                    cols += [k+"_total", k+"_mean"]
-        if "mean_H_mean" in {k for k in row}:  # HSV included
-            for k in ("mean_H","mean_S","mean_V","median_H","median_S","median_V",
-                      "sum_H","sum_S","sum_V","std_H","std_S","std_V"):
-                if k+"_mean" in row:
-                    cols += [k+"_total", k+"_mean"]
-
-        with open(out_csv, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=cols)
-            writer.writeheader(); writer.writerow(row)
+        rows = [self._measure_one_mask(idx, flags) for idx in idxs]
+        summary = phenotype_metrics.summarize_rows(rows, [self.sr.masks[i]["segmentation"] for i in idxs])
+        summary["FileName"] = image_name(self.sr.source_name or self.img_path)
+        scale = self.phenotypes.scale_for(self.img_path) if hasattr(self, "phenotypes") else None
+        summary["scale_px_per_mm"] = scale
+        if scale is not None and "union_area_px2" in summary:
+            summary["union_area_mm2"] = summary["union_area_px2"] / scale ** 2
+        phenotype_metrics.write_rows([summary], out_csv)
 
     # ---------- INDIVIDUAL phenotypes ----------
     def export_individual_phenotypes(self):
@@ -9153,18 +8522,16 @@ class LeafSegmenterGUI:
 
     def explain_phenotypes(self):
         msg = (
-            "Phenotype groups:\n"
-            "• Area: pixel area of the mask.\n"
-            "• Length/Width: PCA major/minor axes + deskewed length/row widths.\n"
-            "• Color: RGB mean/median/sum/std within the mask.\n"
-            "• HSV: HSV mean/median/sum/std within the mask.\n"
-            "• Shape: perimeter, convex hull area/perimeter, solidity, extent, circularity, equiv. diameter.\n"
-            "• Components: number of connected components in the mask.\n"
-            "• VegIdx: ExG, ExR, ExGR, GLI, green fraction.\n"
-            "• HSV Var: variance of H and S (from std²).\n"
-            "\n"
-            "These are the main easy, robust phenotypes. We can add more (eccentricity, "
-            "fractal/roughness, skeleton length, etc.) if you want."
+            "Select a mask and open the Traits tab, or Open phenotype table under Export.\n\n"
+            "Area: foreground-pixel area, preserving holes and fragments.\n"
+            "Length/breadth: straight PCA spans, transverse widths, and calipers.\n"
+            "Height/width: image-axis bounding-box dimensions, NOT true plant height.\n"
+            "Shape: Feret diameter, perimeter, hull, solidity, extent, circularity, eccentricity.\n"
+            "Color: original-tissue RGB, HSV, Lab, and RGB greenness proxies.\n"
+            "Quality: components, holes, border contact, angular outlines, inferred geometry.\n\n"
+            "Enter measured pixels per millimeter and Apply for mm/mm^2. Blank means pixels.\n"
+            "2D images alone do not give thickness, volume, mass, or pigment concentration.\n"
+            "Known inferred pixels are excluded from color. Review masks and QC before analysis."
         )
         messagebox.showinfo("Phenotypes", msg)
 
@@ -9184,8 +8551,8 @@ class LeafSegmenterGUI:
         import numpy as np, cv2
         out = base_img.copy().astype(np.float32)
         # If we only have 1 mask, use it; otherwise skip index 0 (often “everything”).
-        masks = self.sr.masks if len(self.sr.masks) <= 1 else self.sr.masks[1:]
-        start_i = 0 if len(self.sr.masks) <= 1 else 1
+        start_i = 0 if len(self.sr.masks) <= 1 or self._is_yolo_mask(0) else 1
+        masks = self.sr.masks[start_i:]
         for i, m in enumerate(masks, start=start_i):
             seg = m["segmentation"]
             if not hasattr(seg, "dtype"):  # skip non-binary formats

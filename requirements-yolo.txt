@@ -1,0 +1,6 @@
+# Optional YOLO inference backend. Install in the environment running the app.
+# Includes YOLO11-seg support; keep the current adapter on the Ultralytics 8.x API.
+# Match the project's SAM2 minimums; pip must resolve Torch/Torchvision together.
+torch>=2.5.1
+torchvision>=0.20.1
+ultralytics>=8.3.0,<9

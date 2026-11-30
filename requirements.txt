@@ -1,0 +1,32 @@
+# Core GUI/image stack
+numpy
+opencv-python
+Pillow
+
+# PyTorch stack
+torch
+torchvision
+
+# SAM2/Hydra config stack
+hydra-core
+omegaconf
+PyYAML
+
+# Training/analysis helpers
+scipy
+matplotlib
+pandas
+tqdm
+requests
+
+# Optional: stronger encoder models for target/completion training
+segmentation-models-pytorch
+timm
+
+# Optional: presentation helper script
+python-pptx
+
+# Optional YOLO backend: install requirements-yolo.txt separately.
+# Experimental helpers
+seaborn
+gradio
