@@ -30,19 +30,23 @@ redesign.
 
 ## How to run
 
-For a new Conda installation, run from the project root:
+For a complete new installation on macOS / CPU-only Linux, run from the project root:
 
 ```bash
-conda env create -f environment.yml
+SAM2_BUILD_CUDA=0 conda env create -f environment-full.yml
 conda activate plant-segmenter
+python -m pip check
 python app/plant_segmenter.py
 ```
 
-Create it once, activate it again in each new terminal. The environment includes
-Python 3.11, Tk and the app requirements; SAM2 and YOLO must be installed
-separately if using those backends. See the root
-[Conda quick start](../README.md#conda-quick-start-recommended) for backend,
-GPU, verification, and troubleshooting commands. Unrelated experimental helpers
+Create it once, activate it again in each new terminal. The full environment
+includes Python 3.11, Tk, core app packages, SAM2 and YOLO; do not recreate it
+each time or install these into `base`. The smaller `environment.yml` remains
+an alternative without the two backends. Do not create both with the same name.
+See the root [complete Conda setup](../README.md#complete-conda-setup-sam2-and-yolo)
+for daily use, verification and platform limitations, or the
+[basic quick start](../README.md#conda-quick-start-recommended) for optional-backend
+installation. Unrelated experimental helpers
 are in `requirements-extras.txt`, not the app's default install.
 
 Once your environment/backend is set up:
@@ -63,7 +67,8 @@ requires SAM2 for inference.
 Dependencies are listed in `../requirements.txt`. SAM2 itself must be
 importable (`sam2.build_sam`, `sam2.automatic_mask_generator`); set
 `SAM2_CONFIG_DIR` if its configs aren't next to the checkpoint.
-Installing the requirements alone does not install SAM2. Follow the
+Installing `requirements.txt` alone does not install SAM2; `environment-full.yml`
+does include it. Follow the
 [installation guide](../README.md#installation), including the separate SAM2
 step, using the same Python environment that launches this app.
 
@@ -98,9 +103,35 @@ results. Both full and padded cropped binary masks are always included.
 Refine remains explicitly SAM2-specific; the other mask editing tools are shared.
 
 Stock COCO models are not trained for individual leaves/kernels/lesions.
-Custom YOLO training and hidden-shape completion are not added by this
-backend. See [setup, limitations, licensing, and troubleshooting](../README.md#yolo-segmentation)
+YOLO training from corrected masks is now available in **Model training**;
+normal YOLO segmentation does not perform hidden-shape completion.
+See [setup, limitations, licensing, and troubleshooting](../README.md#yolo-segmentation)
 and [the staged integration log](../docs/YOLO_INTEGRATION.md).
+
+### Train U-Net Or YOLO
+
+Use **Train with** in Model training to switch between the existing U-Net
+trainer and the new independent YOLO segmentation trainer. Choose the shared
+annotation dataset, correct your SAM2 masks and save **all** intended target
+instances for each image. U-Net learns their union; YOLO preserves each as an
+object, with one user-named class per dataset in this version.
+
+YOLO has its own base `.pt` selection/download, output parent, epochs, size,
+batch, learning rate, device and validation split controls. Each run produces
+a checked YOLO dataset, conversion report, metrics and best/last checkpoints.
+Stop finishes the active epoch; **Load trained YOLO** routes its best checkpoint
+to YOLO inference without unloading SAM2/custom models. U-Net `.pth` training
+and weights-only resume remain unchanged. Missing/cropped masks and unsupported
+polygon topology are not silently "fixed"; holes/fragments require explicitly
+opting into approximation. Keep independent source plants for validation.
+
+All active SAM2/custom/YOLO device fields are readonly dropdowns: **Auto**, CPU,
+individual visible NVIDIA GPUs, and Apple MPS. Auto chooses CUDA GPU 0, then
+MPS, then CPU. Explicit unavailable choices error; multi-GPU training is not
+automatic. Reload SAM2/custom weights when changing their inference device.
+
+See the [complete corrected-mask workflow and CLI](../README.md#corrected-masks-to-yolo)
+and [training implementation/testing log](../docs/YOLO_TRAINING.md).
 
 ## Phenotyping
 
@@ -364,6 +395,11 @@ app/
 ├── yolo_segmentation.py     ← optional YOLO adapter (no Tkinter/SAM2)
 │   # official downloads, lazy runtime, local checkpoint/task validation,
 │   # inference options and original-coordinate instance masks
+├── yolo_training_data.py    ← checked binary instance masks → YOLO polygons/splits
+├── yolo_trainer.py          ← shared CLI/native-GUI YOLO training backend
+├── yolo_training_panel.py   ← independent YOLO training controls and safe stop
+├── compute_devices.py      ← GUI-free automatic/explicit device resolution
+├── device_widgets.py       ← friendly readonly compute-device dropdowns
 ├── yolo_panel.py            ← YOLO controls, queued jobs, downloads,
 │   # class viewer, single-image/folder workflow, settings persistence
 │

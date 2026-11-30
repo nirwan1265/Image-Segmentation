@@ -140,7 +140,14 @@ class FolderExports:
                 self._close_when_finished = True
                 self.request_stop()
         else:
-            self.app.root.destroy()
+            training=getattr(self.app,'yolo_training',None)
+            if training is not None and training._active:
+                if messagebox.askyesno('Stop training and close?',
+                    'Finish the current YOLO epoch, save its checkpoint, then close?',parent=self.app.root):
+                    training.close_when_finished=True
+                    training.stop()
+            else:
+                self.app.root.destroy()
 
     def _destroy(self, event):
         if event.widget is self.app.root:

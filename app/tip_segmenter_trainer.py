@@ -32,6 +32,7 @@ import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
 from tip_segmenter_model import build_tipseg_model, letterbox_rgb, letterbox_mask, save_tipseg_checkpoint
+from compute_devices import resolve_device
 
 
 def _p(msg: str):
@@ -182,16 +183,10 @@ def train(images_dir: str, masks_dir: str, out_path: str, steps: int = 8000, lr:
     np.random.seed(seed)
     torch.manual_seed(seed)
 
-    dev = (device or "cpu").strip().lower()
-    if dev == "mps" and not torch.backends.mps.is_available():
-        _p("WARN: MPS requested but not available. Falling back to CPU.")
-        dev = "cpu"
-    if dev == "cuda" and not torch.cuda.is_available():
-        _p("WARN: CUDA requested but not available. Falling back to CPU.")
-        dev = "cpu"
+    dev = resolve_device(device)
 
     ds = TipSegDataset(Path(images_dir), Path(masks_dir), size=size, allow_empty=allow_empty, augment=True)
-    dl = DataLoader(ds, batch_size=max(1, int(batch_size)), shuffle=True, num_workers=0, drop_last=True)
+    dl = DataLoader(ds, batch_size=min(len(ds), max(1, int(batch_size))), shuffle=True, num_workers=0, drop_last=False)
 
     model = build_tipseg_model(arch=arch, pretrained=pretrained).to(dev)
     if resume:

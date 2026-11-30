@@ -10,6 +10,7 @@ import weakref
 
 import numpy as np
 import torch
+from compute_devices import resolve_device
 
 
 class Value:
@@ -114,7 +115,7 @@ class Inference:
         f, v = self.frozen, self.values
         meta = f.tipseg_meta or {}
         options = dict(input_size=int(meta.get('input_size', v['target_size_var'] or 512)),
-                       device=str(meta.get('device', v['target_device_var'] or 'cpu')),
+                       device=resolve_device(meta.get('device', v['target_device_var'] or 'cpu')),
                        threshold=float(v['target_tipseg_thresh']), min_area=int(v['target_tipseg_min_area']),
                        keep_largest=bool(v['target_tipseg_keep_largest']))
         if v['tipseg_use_tiles']:

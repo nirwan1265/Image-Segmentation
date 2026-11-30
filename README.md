@@ -5,7 +5,7 @@ Interactive plant image segmentation and phenotype-focused model training.
 This project provides a desktop GUI app for:
 
 - Loading SAM2 checkpoints/bundles and segmenting plant images
-- Optional YOLO instance segmentation, with explicit model downloads and separate settings
+- Optional YOLO instance segmentation and training from corrected SAM2 masks, with explicit downloads and independent settings
 - Training custom segmentation models (no SAM needed at inference)
 - Browsing image folders and running `Segment` / `Segment ALL`
 - Saving selected masks, batch outputs, and converted formats
@@ -25,9 +25,10 @@ The root-level `plant_segmenter.py` is the older single-file implementation.
 Use the modular app in `app/` for current development. See
 [the app guide](app/README.md) for the module map and portable batch-results workflow.
 
-**New installation?** See [Conda quick start](#conda-quick-start-recommended)
-for a Python 3.11 environment with Tk and the app dependencies. SAM2 and YOLO
-have separate backend installation steps; checkpoints are obtained separately.
+**New installation?** Use the [complete Conda setup](#complete-conda-setup-sam2-and-yolo)
+for Python 3.11, Tk, SAM2 and YOLO together, or the
+[basic Conda quick start](#conda-quick-start-recommended) to install only the
+app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
 
@@ -588,8 +589,9 @@ They are **not trained to identify individual leaves, kernels, lesions, or
 your other user-defined phenotypes**. An empty prediction on a plant image
 does not necessarily indicate an integration error. Use SAM2/custom
 segmentation, or load an appropriately trained YOLO segmentation checkpoint.
-YOLO training/annotation export is not added by this integration, and normal
-instance segmentation does not reconstruct hidden leaf boundaries.
+Use **Model training > Train with: YOLO** to fine-tune a segmentation model
+on your corrected instance masks (workflow below). Normal instance segmentation
+does not reconstruct hidden leaf boundaries.
 See the [official YOLO11 model guide](https://docs.ultralytics.com/models/yolo11/)
 and [segmentation documentation](https://docs.ultralytics.com/tasks/segment/).
 
@@ -621,6 +623,90 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
 ## Installation
+
+### Complete Conda Setup (SAM2 And YOLO)
+
+Use one permanent, dedicated environment named **`plant-segmenter`** for the
+app. Conda manages its Python/Tk runtime; pip installs the app's Python
+packages **inside that environment**, not in `base`. Do not also create a
+`.venv`. This is an alternative to the basic setup below, not an extra
+environment layered on top of it.
+
+The full setup also sets `PYTHONNOUSERSITE=1` **for this environment only**,
+preventing unrelated `pip --user` packages from shadowing its dependencies.
+
+**Create once on macOS or CPU-only Linux**, from the project root:
+
+```bash
+SAM2_BUILD_CUDA=0 conda env create -f environment-full.yml
+conda activate plant-segmenter
+python -m pip check
+```
+
+`environment-full.yml` installs Python 3.11, Tk, pip/Git, the core requirements,
+the optional YOLO requirements and Meta's SAM2 package from a pinned upstream
+revision verified with the app. It resolves Torch/Torchvision together in the
+new environment. The CUDA extension is disabled for this command; Apple GPU
+acceleration uses MPS, not CUDA. This recipe is not an exact cross-platform
+lockfile or a CUDA/HPC build selector. NVIDIA users should use the manual
+setup below to select a matched CUDA-enabled PyTorch build first, then install
+both backends. Windows SAM2 users should follow Meta's WSL guidance below.
+
+If `plant-segmenter` already exists, **do not delete or overwrite it**. Activate
+it if already configured, or create an additional environment with
+`conda env create -f environment-full.yml -n plant-segmenter-new` and activate
+that name instead.
+
+**Run in each new terminal** (from this repository's folder):
+
+```bash
+conda activate plant-segmenter
+python app/plant_segmenter.py
+```
+
+The prompt should show `(plant-segmenter)`. Check the interpreter if unsure:
+
+```bash
+python -c "import sys; print(sys.executable)"
+```
+
+It should point inside the `plant-segmenter` environment, **not** directly to
+Anaconda's `bin/python` in `base`. To run without activating the terminal:
+
+```bash
+conda run --no-capture-output -n plant-segmenter python app/plant_segmenter.py
+```
+
+In the app, use **SAM2 > Load bundle** for `sam2_bundle.pt`. For YOLO, use
+**Download** for an official segmentation base or **Browse/Load** for trusted
+trained `.pt` weights. A SAM2 bundle is not a YOLO checkpoint; model weights
+are separate from installing the backends. Stock YOLO COCO weights do not
+automatically recognize your plant phenotypes.
+
+**Check both backends**, using the same activated interpreter:
+
+```bash
+python -m pip check
+python -c "import torch, torchvision; from torchvision.ops import nms; print('Torch:', torch.__version__, 'Torchvision:', torchvision.__version__); print('NMS:', nms(torch.tensor([[0.,0.,10.,10.]]), torch.tensor([0.9]), 0.5))"
+python -c "from sam2.build_sam import build_sam2; from ultralytics import YOLO; print('SAM2 + YOLO imports OK')"
+```
+
+If you see `operator torchvision::nms does not exist`, first check the Python
+path: a mismatched Torch/Torchvision pair in `base` can fail **before** the app
+reads any checkpoint. Switching Load checkpoint/Load bundle or redownloading
+weights cannot repair that import error. Close the old app and restart it
+from the dedicated environment. Follow the
+[official Torchvision compatibility table](https://github.com/pytorch/vision#installation)
+if repairing a different environment; do not blindly upgrade `base`.
+
+On the macOS/CPU setup, SAM2 may warn that its optional `_C` extension is
+unavailable and that some post-processing is skipped. This is expected when
+`SAM2_BUILD_CUDA=0`; it is different from the fatal missing `torchvision::nms`
+import error. Core SAM2 segmentation still works, with the extension-related
+post-processing limitations described in Meta's installation guide below.
+
+See [the permanent environment setup record](docs/PERMANENT_ENVIRONMENT.md)
+for the local installation path, tested versions and verification results.
 
 ### Conda Quick Start (Recommended)
 
@@ -702,6 +788,7 @@ Python packages into it. See [Conda's environment guidance](https://docs.conda.i
 | File | Purpose |
 | --- | --- |
 | `environment.yml` | Conda setup: Python 3.11 + Tk + pip/Git, followed by `requirements.txt`. |
+| `environment-full.yml` | Alternative complete Conda setup, adding both YOLO and pinned official SAM2. Uses the same environment name; create one setup, not both. |
 | `requirements.txt` | Main GUI, image processing, PyTorch, training/analysis helpers, and stronger completion encoders. |
 | `requirements-yolo.txt` | Optional Ultralytics segmentation backend and compatible minimum PyTorch versions. |
 | `requirements-extras.txt` | Optional presentation, plotting/demo helpers (`python-pptx`, seaborn, Gradio); not required for the GUI. |
@@ -743,11 +830,17 @@ success does not validate a checkpoint, model accuracy, or every GPU operation.
 See the detailed installation and troubleshooting steps below. Homebrew is
 **not** needed for Python/Tk when using the supplied Conda setup.
 
-Installation-file verification: requirement syntax and maintained-app import
-coverage were checked, and a Conda dry run resolved the Conda portion on
-macOS ARM64. No existing environment was modified and no fresh pip/SAM2/YOLO
-installation or cross-platform/GPU validation was performed. The dry run does
-not install or resolve the pip dependencies; it is not a full installation test.
+**Fresh-install verification (2026-11-30):** after a compatibility fix constraining
+OpenCV to version 4 (`opencv-python>=4.7.0,<5`), the complete Conda/pip setup
+and separate SAM2 installation succeeded in a new, isolated macOS ARM64
+environment. The real app entry point opened all four workspaces with no Tk
+callback errors. Loading the existing SAM2 bundle and invoking Segment on a
+downsampled sample image produced six real mask proposals on CPU. Dependency
+checks and a Torchvision NMS operation passed. Existing environments were not
+modified. This is a runtime smoke test, not segmentation-accuracy, full-suite,
+YOLO, GPU, or cross-platform validation. See the
+[fresh-environment test report](docs/FRESH_ENVIRONMENT_TEST.md) for versions,
+parameters, warnings and isolation checks.
 
 ### 1. Choose Python and Open the Project
 
@@ -971,13 +1064,115 @@ Use the top workspace tabs to switch between these workflows:
 
 ### Model Training
 
-Train a lightweight U-Net segmentation model using your own masks:
+Choose **U-Net** or **YOLO** under **Train with**. Both reuse the same corrected
+mask dataset; neither needs SAM2 for inference after training. Existing U-Net
+architectures, foreground-mask training, weights-only resume and `.pth` loading
+remain available. Switching the training selector does not unload SAM2 or U-Net.
 
-1. Choose a dataset folder (will create `images/` and `masks/` subfolders)
-2. Add segmentation examples by selecting masks and clicking "Add selected masks as target"
-3. Configure training parameters (steps, learning rate, image size, etc.)
-4. Click "Train Model" to start training
-5. Load the trained model to use it for segmentation without SAM
+#### Corrected Masks To YOLO
+
+1. Segment with SAM2 and correct the boundaries using the mask-editing tools.
+2. Choose a dataset folder in **Model training**. Select **all intended instances
+   of your target class** in an image and click **Add selected masks as target**.
+   For example, label every leaf if your class is `leaf`; unlabeled leaves would
+   otherwise be taught as background. Use **Mark image as NO target** for genuine
+   negative images. Do not save successive incomplete annotation sets of the same image.
+3. Choose **Train with: YOLO** and enter one phenotype/class name (`leaf`,
+   `kernel`, `lesion`, etc.). This version trains **one class per dataset**, with
+   each saved mask retained as a separate object. U-Net instead learns their union.
+4. Click **Download YOLO11 Nano base**, **Browse** for trusted segmentation `.pt`
+   weights, or **Use loaded YOLO weights**. Training never silently downloads a
+   missing base checkpoint. Install the optional runtime in your app environment:
+
+   ```bash
+   python -m pip install -r requirements-yolo.txt
+   ```
+
+5. Set an output parent folder outside the annotation dataset, epochs, image
+   size (multiple of 32), batch size, learning rate, device, validation fraction
+   and split seed. **Epochs** are passes through the dataset, not U-Net training
+   steps. Start with a short smoke run before a longer experiment.
+6. Click **Train YOLO**. Logs appear in the training workspace; every run gets a
+   new `yolo-seg-*` directory. **Stop YOLO after current epoch** finishes that
+   epoch and saves its checkpoint. Closing the app during YOLO training offers
+   the same safe-stop behavior; force-killing Python cannot guarantee a final save.
+7. Click **Load trained YOLO** to load `best.pt` into the independent YOLO
+   inference backend, then adjust its confidence/class filters in Setup. Choose
+   `last.pt` manually if needed. YOLO does not read U-Net `.pth` weights.
+
+Each run contains `dataset/dataset.yaml`, copied train/validation images and
+polygon labels, `dataset/conversion_report.json`, `training/weights/best.pt`,
+`training/weights/last.pt`, metrics and `training_summary.json`. Failed runs
+record a diagnostic summary when preparation/training raises an error. These
+artifacts do not overwrite the original corrected masks or U-Net checkpoints.
+The learning-rate field is passed to AdamW (not Ultralytics' LR-overriding Auto
+optimizer); training uses one device, `workers=0` and mixed precision disabled
+for a conservative cross-platform starting point. YOLO optimizer-state resume
+is not exposed yet; using trained weights starts a new fine-tuning run.
+
+**Annotation checks:** masks must be full-image, aligned binary `*_instNN.png`
+files next to their matching saved images, using the app's `images/` + `masks/`
+dataset layout. Cropped/mismatched/colored/empty masks, duplicate instances and
+conflicting annotations are rejected, never silently resized or discarded.
+Unlabeled images are skipped, not silently treated as negatives. Explicit
+`*_nomask.txt` examples are included only when the negative-image option is on.
+
+YOLO polygon labels cannot exactly represent holes or disconnected pieces of
+one object. Default behavior rejects these with a helpful message. The explicit
+**Allow polygon approximation** option fills holes and connects fragments with
+zero-width bridges, keeping one label per instance. Review the per-instance
+topology and polygon-mask IoU in the conversion report; source binary masks
+stay untouched. Thin/degenerate polygons are rejected even with approximation.
+
+Validation requires at least **two distinct positive source-image groups**.
+New captures record the source image in `manifest.json`, which is preserved
+across app sessions. Captures from the same source stay together; exact image
+duplicates with identical labels are deduplicated and conflicting label sets
+are rejected. Legacy datasets without source metadata use image-pixel hashes.
+This does **not** automatically identify different photos/crops of the same
+plant: for scientific evaluation, group those by plant/experiment yourself
+(the manifest's `source_image` can hold a shared group ID) and keep a separate
+untouched test set. The split seed makes the same dataset split repeatable,
+not the entire hardware-dependent optimization perfectly reproducible.
+
+For headless/HPC training, use the same backend (no GUI window opens):
+
+```bash
+python app/yolo_trainer.py \
+  --images /path/to/annotations/images --masks /path/to/annotations/masks \
+  --weights /path/to/yolo11n-seg.pt --class-name leaf \
+  --run-dir /path/to/new-run --epochs 50 --size 640 --batch 2 \
+  --lr 0.001 --device auto --val-fraction 0.2 --seed 0
+```
+
+Add `--exclude-negatives` or `--allow-approximation` only when intended.
+Creating `new-run/stop.requested` requests a checkpoint-saving stop at the end
+of the active epoch. The YOLO training CLI does not import Tkinter or need a
+display. Review the Ultralytics licensing note above before distribution.
+
+#### Compute Device Dropdowns
+
+SAM2 loading, custom U-Net loading/training, YOLO inference and YOLO training
+now use readonly, human-readable device dropdowns instead of free-text fields:
+
+| Selection | Behavior |
+| --- | --- |
+| Auto | First visible NVIDIA CUDA GPU (`cuda:0`), else available Apple MPS, else CPU. |
+| CPU | Always uses the CPU. |
+| NVIDIA GPU N | Uses that specific visible CUDA GPU; each detected card has its own entry/name. |
+| Apple GPU (MPS) | Uses supported Apple GPU acceleration through PyTorch MPS. |
+
+Unavailable hardware is labeled and an explicit unavailable selection reports
+an error rather than silently switching to CPU. Auto checks availability, not
+free memory; reduce batch/image size for out-of-memory errors. GPU acceleration
+requires a compatible PyTorch installation and is not guaranteed to be faster
+for every small workload. Auto selects **one** GPU, not multi-GPU training.
+On HPC, GPU numbers are logical devices after `CUDA_VISIBLE_DEVICES` filtering;
+request a GPU through the scheduler first. Reload SAM2/custom checkpoints after
+changing their device; the training and inference choices are independent.
+
+Implementation stages, verification and known limits are recorded in
+[the YOLO training log](docs/YOLO_TRAINING.md).
 
 ### Leaf Completion
 

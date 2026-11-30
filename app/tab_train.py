@@ -14,6 +14,8 @@ Public function:
 import tkinter as tk
 from tkinter import ttk
 from workspace_ui import Disclosure, FlowRow
+from device_widgets import DeviceDropdown
+from yolo_training_panel import YoloTrainingPanel
 
 
 def build(app, tab):
@@ -23,16 +25,23 @@ def build(app, tab):
     ttk.Label(
         tab,
         text=(
-            "Train the custom U-Net phenotype segmenter (no SAM needed at inference).\n"
-            "This is not a YOLO trainer. Load externally trained YOLO segmentation weights in Setup."
+            "Correct SAM2 masks, save your target instances, then train U-Net or YOLO segmentation.\n"
+            "U-Net learns target pixels; YOLO learns separate objects. No SAM is needed for their inference."
         ),
         wraplength=700, justify="left",
     ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
 
     tab.grid_columnconfigure(1, weight=1)
 
-    # ── Dataset folder ────────────────────────────────────────────────────────
     r = 1
+    app.training_backend_var = tk.StringVar(value='U-Net')
+    ttk.Label(tab,text='Train with:').grid(row=r,column=0,sticky='e',padx=(0,4))
+    app.training_backend_combo=ttk.Combobox(tab,textvariable=app.training_backend_var,
+        values=('U-Net','YOLO'),state='readonly',width=20)
+    app.training_backend_combo.grid(row=r,column=1,sticky='w',padx=4,pady=6)
+
+    # ── Dataset folder ────────────────────────────────────────────────────────
+    r += 1
     ttk.Label(tab, text="Dataset folder:").grid(row=r, column=0, sticky="e", padx=(0, 4))
     ttk.Entry(tab, textvariable=app.target_root_var, width=50).grid(
         row=r, column=1, sticky="ew", padx=4)
@@ -42,8 +51,9 @@ def build(app, tab):
     r += 1
     app.target_msg = ttk.Label(tab, text="0 examples", anchor="w")
     app.target_msg.grid(row=r, column=0, columnspan=2, sticky="w")
-    ttk.Checkbutton(tab, text="Resume from existing model",
-                    variable=app.target_resume_var).grid(row=r, column=2, sticky="e")
+    resume_widget=ttk.Checkbutton(tab, text="Resume U-Net weights",
+                    variable=app.target_resume_var)
+    resume_widget.grid(row=r, column=2, sticky="e")
 
     # ── Action toolbar ────────────────────────────────────────────────────────
     r += 1
@@ -86,8 +96,8 @@ def build(app, tab):
                 textvariable=app.target_size_var, width=10).grid(
         row=2, column=1, sticky="w", padx=4)
     ttk.Label(grid1, text="Device").grid(row=2, column=2, sticky="e")
-    ttk.Combobox(grid1, textvariable=app.target_device_var,
-                 values=["mps", "cuda", "cpu"], width=8).grid(
+    app.unet_device_widget=DeviceDropdown(grid1,app.target_device_var,width=29)
+    app.unet_device_widget.grid(
         row=2, column=3, sticky="w", padx=4)
 
     ttk.Label(grid1, text="Batch size").grid(row=3, column=0, sticky="e")
@@ -105,21 +115,36 @@ def build(app, tab):
                     variable=app.target_allow_empty_var).grid(
         row=4, column=1, columnspan=3, sticky="w", padx=4, pady=(6, 4))
     grid1.grid_columnconfigure(1, weight=1)
+    app.yolo_training=YoloTrainingPanel(app,tab)
+    app.yolo_training.frame.grid(row=r,column=0,columnspan=3,sticky='ew')
+    app.yolo_training.frame.grid_remove()
 
     # ── Train / Load buttons ──────────────────────────────────────────────────
     r += 1
     tbar2 = FlowRow(tab)
     tbar2.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(12, 12))
-    ttk.Button(tbar2, text="Train Model", style="Accent.TButton",
-               command=app._launch_target_training).pack(side="left")
-    ttk.Button(tbar2, text="Load Model",
-               command=app._load_target_model).pack(side="left", padx=(8, 0))
+    app.train_model_button=ttk.Button(tbar2, text="Train U-Net", style="Accent.TButton",
+               command=lambda: app.yolo_training.start() if app.training_backend_var.get()=='YOLO' else app._launch_target_training())
+    app.train_model_button.pack(side="left")
+    app.load_trained_button=ttk.Button(tbar2, text="Load U-Net",
+               command=lambda: app.yolo_training.load_trained() if app.training_backend_var.get()=='YOLO' else app._load_target_model())
+    app.load_trained_button.pack(side="left", padx=(8, 0))
 
     # ── Inference Settings ────────────────────────────────────────────────────
     r += 1
     app._inference_settings = Disclosure(tab, "Inference and background cleanup settings")
     app._inference_settings.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(8, 4))
     tipf = app._inference_settings.body
+    def backend_changed(_event=None):
+        yolo=app.training_backend_var.get()=='YOLO'
+        grid1.grid_remove() if yolo else grid1.grid()
+        app.yolo_training.frame.grid() if yolo else app.yolo_training.frame.grid_remove()
+        resume_widget.grid_remove() if yolo else resume_widget.grid()
+        app._inference_settings.grid_remove() if yolo else app._inference_settings.grid()
+        app.train_model_button.configure(text='Train YOLO' if yolo else 'Train U-Net')
+        app.load_trained_button.configure(text='Load trained YOLO' if yolo else 'Load U-Net')
+    app.training_backend_combo.bind('<<ComboboxSelected>>',backend_changed)
+    app._training_backend_changed=backend_changed
 
     ttk.Checkbutton(tipf, text="Use custom model for segmentation (no SAM)",
                     variable=app.target_use_tipseg, command=app._custom_backend_toggle).grid(

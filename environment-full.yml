@@ -1,0 +1,20 @@
+# Complete app setup: conda env create -f environment-full.yml
+# macOS / CPU-only Linux: prefix that command with SAM2_BUILD_CUDA=0.
+# This is an alternative to environment.yml; do not create both with the same name.
+name: plant-segmenter
+variables:
+  # Prevent pip --user packages outside this environment from shadowing its stack.
+  PYTHONNOUSERSITE: "1"
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - tk>=8.6
+  - pip
+  - git
+  - pip:
+      - -r requirements.txt
+      - -r requirements-yolo.txt
+      # Official Meta SAM2 source, pinned to the revision verified with this app.
+      - git+https://github.com/facebookresearch/sam2.git@2b90b9f5ceec907a1c18123530e92e794ad901a4

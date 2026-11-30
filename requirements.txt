@@ -5,7 +5,8 @@
 
 # Core GUI/image stack
 numpy>=1.24.4
-opencv-python>=4.7.0
+# Keep the validated OpenCV 4 API; OpenCV 5 triggered a source build on macOS 14.
+opencv-python>=4.7.0,<5
 Pillow>=9.4.0
 
 # PyTorch stack

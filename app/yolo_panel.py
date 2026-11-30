@@ -12,6 +12,8 @@ from PIL import Image
 from app_visuals import ToolTip
 from image_processing import ensure_uint8_rgb
 from workspace_ui import FlowRow
+from compute_devices import resolve_device
+from device_widgets import DeviceDropdown
 import yolo_segmentation as backend
 
 
@@ -102,8 +104,8 @@ class YoloPanel:
         row = FlowRow(self.parameters)
         row.pack(fill='x', pady=3)
         ttk.Label(row, text='Device', width=13).pack(side='left')
-        ttk.Combobox(row, textvariable=self.vars['device'], values=('cpu', 'mps', 'cuda:0'),
-                     width=9).pack(side='left')
+        self.device_widget=DeviceDropdown(row,self.vars['device'],width=29)
+        self.device_widget.pack(side='left')
         row = FlowRow(self.parameters)
         row.pack(fill='x', pady=3)
         ttk.Label(row, text='Class IDs', width=13).pack(side='left')
@@ -130,7 +132,7 @@ class YoloPanel:
     def options(self):
         values = {name: var.get() for name, var in self.vars.items()}
         values['classes'] = backend.parse_classes(values['classes'])
-        values['device'] = values['device'].strip()
+        values['device'] = resolve_device(values['device'])
         return backend.YoloOptions(**values).validate()
 
     def _browse(self):

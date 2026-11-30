@@ -35,6 +35,8 @@ import time
 import colorsys
 from dataclasses import dataclass
 from pathlib import Path
+from compute_devices import resolve_device
+from device_widgets import DeviceDropdown
 
 # ── third-party ───────────────────────────────────────────────────────────────
 import numpy as np
@@ -314,7 +316,7 @@ class LeafSegmenterGUI:
         self.shape_steps_var = tk.IntVar(value=2000)
         self.shape_size_var = tk.IntVar(value=128)
         self.shape_batch_var = tk.IntVar(value=4)
-        self.shape_device_var = tk.StringVar(value="mps")
+        self.shape_device_var = tk.StringVar(value="auto")
         self.shape_model = None
         self.shape_meta = {}
 
@@ -463,10 +465,9 @@ class LeafSegmenterGUI:
         row2.pack(fill="x", pady=3)
         lbl_dev = ttk.Label(row2, text="Device:", width=12)
         lbl_dev.pack(side="left")
-        self.e_dev = ttk.Entry(row2, width=8)
-        self.e_dev.insert(0, "cpu")
+        self.e_dev = DeviceDropdown(row2, default='cpu', width=29)
         self.e_dev.pack(side="left")
-        ToolTip(self.e_dev, "Device to run model on (cpu, cuda, mps)")
+        ToolTip(self.e_dev, "Auto selects CUDA GPU 0, then Apple MPS, then CPU. Reload the model after changing device.")
         self.chk_post = tk.BooleanVar(value=False)
         chk = ttk.Checkbutton(row2, text="Postprocessing", variable=self.chk_post)
         chk.pack(side="left", padx=(12, 0))
@@ -502,10 +503,9 @@ class LeafSegmenterGUI:
         tip_row1 = FlowRow(self.tip_frame)
         tip_row1.pack(fill="x", pady=3)
         ttk.Label(tip_row1, text="Device:", width=9).pack(side="left")
-        self.e_tip_dev = ttk.Entry(tip_row1, width=8)
-        self.e_tip_dev.insert(0, "mps")
+        self.e_tip_dev = DeviceDropdown(tip_row1, default='auto', width=29)
         self.e_tip_dev.pack(side="left")
-        ToolTip(self.e_tip_dev, "Device to run model on (cpu, cuda, mps)")
+        ToolTip(self.e_tip_dev, "Auto selects CUDA GPU 0, then Apple MPS, then CPU. Reload after changing device.")
 
         # Row 2: Load button
         tip_row2 = FlowRow(self.tip_frame)
@@ -2216,6 +2216,23 @@ class LeafSegmenterGUI:
         except Exception:
             pass
 
+    def _save_target_example(self, example):
+        """Preserve prior-session annotations and record source groups for validation."""
+        from roi_geometry import atomic_text
+        manifest = Path(self.target_root)/'manifest.json'
+        data = json.loads(manifest.read_text()) if manifest.exists() else {'examples': []}
+        example['source_image'] = str(Path(self.img_path).expanduser().resolve()) if self.img_path else example['image']
+        data.setdefault('examples', []).append(example)
+        atomic_text(manifest, json.dumps(data, indent=2))
+        self.target_examples = data['examples']
+
+    def _selected_compute_device(self, value):
+        try:
+            return resolve_device(value)
+        except ValueError as exc:
+            messagebox.showerror('Compute device', str(exc))
+            return None
+
     def _add_current_to_target(self):
         if not self._ensure_target_dirs():
             messagebox.showwarning("Dataset", "Pick a dataset folder first."); return
@@ -2243,9 +2260,7 @@ class LeafSegmenterGUI:
             cv2.imwrite(str(mp), seg * 255)
             saved.append(str(mp))
 
-        self.target_examples.append({"image": str(out_img), "masks": saved})
-        with open(Path(self.target_root)/"manifest.json", "w") as f:
-            json.dump({"examples": self.target_examples}, f, indent=2)
+        self._save_target_example({"image": str(out_img), "masks": saved})
 
         self._update_target_msg()
         messagebox.showinfo("Target", f"Added {len(saved)} target mask(s).")
@@ -2253,7 +2268,7 @@ class LeafSegmenterGUI:
     def _add_negative_target(self):
         if not self._ensure_target_dirs():
             messagebox.showwarning("Dataset", "Pick a dataset folder first."); return
-        if self.sr is None or self.img is None:
+        if self.img is None:
             messagebox.showwarning("Target", "Open an image first."); return
 
         base = self.sr.img_color if self.sr else self.img
@@ -2272,9 +2287,7 @@ class LeafSegmenterGUI:
         except Exception:
             pass
 
-        self.target_examples.append({"image": str(out_img), "masks": [], "no_target": True})
-        with open(Path(self.target_root)/"manifest.json", "w") as f:
-            json.dump({"examples": self.target_examples}, f, indent=2)
+        self._save_target_example({"image": str(out_img), "masks": [], "no_target": True})
 
         self._update_target_msg()
         messagebox.showinfo("Target", "Added NO-target example.")
@@ -2291,6 +2304,7 @@ class LeafSegmenterGUI:
                     try: q.unlink()
                     except Exception: pass
         self.target_examples.clear()
+        (Path(self.target_root)/'manifest.json').unlink(missing_ok=True)
         self._update_target_msg()
         messagebox.showinfo("Dataset", "Cleared.")
 
@@ -2301,6 +2315,8 @@ class LeafSegmenterGUI:
             print(line)
 
     def _launch_target_training(self):
+        if self.yolo_training.running() or self.yolo_training._download_busy:
+            messagebox.showwarning('Training', 'Wait for the current training/download to finish.'); return
         if not self._ensure_target_dirs():
             messagebox.showwarning("Target", "Pick a dataset folder first."); return
         exts = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
@@ -2311,7 +2327,8 @@ class LeafSegmenterGUI:
         steps = int(self.target_steps_var.get())
         lr = float(self.target_lr_var.get())
         img_size = int(self.target_size_var.get())
-        device = (self.target_device_var.get().strip() or self.e_dev.get().strip() or "cpu")
+        device = self._selected_compute_device(self.target_device_var.get() or self.e_dev.get())
+        if device is None: return
         batch_size = int(self.target_batch_var.get())
         allow_empty = bool(self.target_allow_empty_var.get())
         resume = bool(self.target_resume_var.get()) and bool(outp) and os.path.exists(outp)
@@ -2375,7 +2392,7 @@ class LeafSegmenterGUI:
             if not ckpt_path or not os.path.exists(ckpt_path):
                 messagebox.showwarning("Missing file", "Pick a valid tip model .pth file.")
                 return
-            map_dev = (self.target_device_var.get().strip() or self.e_dev.get().strip() or "cpu")
+            map_dev = resolve_device(self.target_device_var.get() or self.e_dev.get())
             from tip_segmenter_model import load_tipseg_checkpoint
 
             model, meta = load_tipseg_checkpoint(ckpt_path, device=map_dev)
@@ -2623,7 +2640,8 @@ class LeafSegmenterGUI:
         steps = int(self.shape_steps_var.get())
         img_size = int(self.shape_size_var.get())
         batch = int(self.shape_batch_var.get())
-        device = self.shape_device_var.get().strip() or "mps"
+        device = self._selected_compute_device(self.shape_device_var.get())
+        if device is None: return
         occ_min = float(self.shape_occ_min_var.get())
         occ_max = float(self.shape_occ_max_var.get())
 
@@ -2708,7 +2726,7 @@ class LeafSegmenterGUI:
 
         try:
             from mask_completion import load_model
-            device = self.shape_device_var.get().strip() or "mps"
+            device = resolve_device(self.shape_device_var.get())
             model, meta = load_model(out_path, device=device)
             self.shape_model = model
             self.shape_meta = meta or {}
@@ -2996,11 +3014,7 @@ class LeafSegmenterGUI:
 
         try:
             from mask_completion import load_model
-            # Try to get device from shape_device_var if available, otherwise default to mps
-            device = getattr(self, 'shape_device_var', None)
-            device = device.get().strip() if device else "mps"
-            if not device:
-                device = "mps"
+            device = resolve_device(self.shape_device_var.get())
 
             model, meta = load_model(out_path, device=device)
             self.shape_model = model
@@ -6185,7 +6199,8 @@ class LeafSegmenterGUI:
             if not p:
                 return
 
-            dev = (self.e_dev.get().strip() or "cpu")
+            dev = self._selected_compute_device(self.e_dev.get())
+            if dev is None: return
 
             try:
                 bundle = torch.load(p, map_location="cpu", weights_only=False)  # explicit to silence warning
@@ -6327,7 +6342,7 @@ class LeafSegmenterGUI:
             if not ckpt_path or not os.path.exists(ckpt_path):
                 messagebox.showwarning("Missing file", "Pick a valid tip model .pth file.")
                 return
-            dev = self.e_tip_dev.get().strip() or "mps"
+            dev = resolve_device(self.e_tip_dev.get())
 
             from tip_segmenter_model import load_tipseg_checkpoint
             model, meta = load_tipseg_checkpoint(ckpt_path, device=dev)
@@ -7635,7 +7650,7 @@ class LeafSegmenterGUI:
 
             meta = self.tipseg_meta or {}
             input_size = int(meta.get("input_size", int(self.target_size_var.get() or 512)))
-            device = str(meta.get("device", self.target_device_var.get().strip() or "cpu"))
+            device = resolve_device(meta.get("device", self.target_device_var.get()))
             thr = float(self.target_tipseg_thresh.get())
             min_area = int(self.target_tipseg_min_area.get())
             keep_largest = bool(self.target_tipseg_keep_largest.get())
@@ -8433,7 +8448,8 @@ class LeafSegmenterGUI:
             return
 
         cfg_field = (self.e_cfg.get().strip() or "sam2.1_hiera_l")
-        dev      = (self.e_dev.get().strip() or "cpu")
+        dev = self._selected_compute_device(self.e_dev.get())
+        if dev is None: return
         apply_pp = bool(self.chk_post.get())
 
         try:

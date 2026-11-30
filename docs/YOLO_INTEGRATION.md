@@ -1,5 +1,9 @@
 # YOLO Segmentation Integration
 
+**Follow-up (2026-11-30):** corrected-mask YOLO training and shared device
+dropdowns are now implemented. See [the training implementation log](YOLO_TRAINING.md).
+The inference-only scope statements below describe the original integration stage.
+
 ## Request and Boundaries
 
 Add an optional YOLO segmentation backend, its own settings and explicit
