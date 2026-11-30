@@ -25,6 +25,10 @@ The root-level `plant_segmenter.py` is the older single-file implementation.
 Use the modular app in `app/` for current development. See
 [the app guide](app/README.md) for the module map and portable batch-results workflow.
 
+**New installation?** See [Conda quick start](#conda-quick-start-recommended)
+for a Python 3.11 environment with Tk and the app dependencies. SAM2 and YOLO
+have separate backend installation steps; checkpoints are obtained separately.
+
 ## Phenotyping Workspace
 
 The desktop interface is organized like an image editor, with the scientific
@@ -618,6 +622,133 @@ python -m unittest discover -s tests -p 'test_*.py' -v
 
 ## Installation
 
+### Conda Quick Start (Recommended)
+
+Install Conda first (Miniconda, Miniforge, or Anaconda), then run these commands
+in a terminal. If the project is already downloaded, skip the clone and enter
+its existing folder instead. If `git` is unavailable, use GitHub's **Code >
+Download ZIP**, extract it and open a terminal in that project folder; Git
+will be included in the Conda environment for the later SAM2 install.
+
+```bash
+git clone https://github.com/nirwan1265/Image-Segmentation.git
+cd Image-Segmentation
+conda env create -f environment.yml
+conda activate plant-segmenter
+python -m pip check
+python -m tkinter
+```
+
+Close the small Tk test window, then launch the app:
+
+```bash
+python app/plant_segmenter.py
+```
+
+The environment file installs **Python 3.11, Tk, pip and Git** from conda-forge,
+then installs the Python packages in `requirements.txt` with pip. There is no
+need to create a `.venv` inside this Conda environment, install packages in
+`base`, or install Tkinter with pip. Create the environment once; in each new
+terminal, run `conda activate plant-segmenter` before launching the app.
+
+**Choose a backend after installing the app packages:**
+
+| What you want to use | Additional step |
+| --- | --- |
+| SAM2 | Install Meta's `sam2` package using [step 3](#3-install-sam2-separately), then obtain a checkpoint/bundle and matching config. |
+| YOLO | `python -m pip install -r requirements-yolo.txt`, then use Setup > YOLO > Download/Load model. |
+| Custom segmentation / mask completion | No SAM2 or YOLO package is needed for inference. Load/train a compatible custom checkpoint. |
+
+For example, on **macOS or CPU-only Linux**, install SAM2 in the activated
+environment without its optional CUDA-extension build, then start the app:
+
+```bash
+SAM2_BUILD_CUDA=0 python -m pip install "git+https://github.com/facebookresearch/sam2.git"
+python app/plant_segmenter.py
+```
+
+Skipping this extension omits some SAM2 mask post-processing. Follow the
+[official SAM2 installation guide](https://github.com/facebookresearch/sam2/blob/main/INSTALL.md)
+for CUDA builds and platform limitations. Meta recommends WSL/Ubuntu on Windows;
+the GUI also requires a working graphical session (for example, WSLg).
+
+**NVIDIA GPU/HPC users:** use the manual method below if you need to choose a
+specific PyTorch build. Install a matched Torch/Torchvision pair using the
+[official PyTorch selector](https://pytorch.org/get-started/locally/) for your
+OS, driver and compute platform **before** installing `requirements.txt`.
+The environment file does not select a CUDA version or guarantee GPU support.
+CUDA is for supported NVIDIA hardware; supported Macs can use MPS if their
+installed PyTorch exposes it. Choose CPU when no accelerator is available.
+
+### Manual Conda Setup (Alternative)
+
+Use this **instead of** `conda env create`, not in addition to it:
+
+```bash
+conda create --name plant-segmenter --override-channels -c conda-forge python=3.11 tk pip git -y
+conda activate plant-segmenter
+python -m pip install --upgrade pip
+# For NVIDIA GPU/HPC: install the matched PyTorch pair from the selector here.
+python -m pip install -r requirements.txt
+```
+
+Then install the backend(s) you need from the table above. Prefer a fresh
+environment if your current one has conflicting packages. Install Conda
+packages first and pip packages afterward; do not mix `pip --user` or system
+Python packages into it. See [Conda's environment guidance](https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#using-pip-in-an-environment).
+
+### Package Files and Checks
+
+| File | Purpose |
+| --- | --- |
+| `environment.yml` | Conda setup: Python 3.11 + Tk + pip/Git, followed by `requirements.txt`. |
+| `requirements.txt` | Main GUI, image processing, PyTorch, training/analysis helpers, and stronger completion encoders. |
+| `requirements-yolo.txt` | Optional Ultralytics segmentation backend and compatible minimum PyTorch versions. |
+| `requirements-extras.txt` | Optional presentation, plotting/demo helpers (`python-pptx`, seaborn, Gradio); not required for the GUI. |
+
+Optional extras, if you use those separate scripts:
+
+```bash
+python -m pip install -r requirements-extras.txt
+```
+
+These files specify compatibility minimums, not a fully pinned cross-platform
+lockfile. Pip resolves the available package versions for your platform.
+Model weights and the SAM2 implementation are not included in `requirements.txt`
+or `environment.yml`. Large checkpoints remain ignored in Git and must be
+downloaded/shared separately. Do not copy `.venv` or Conda environment folders
+from another computer.
+
+Check the interpreter, dependencies and backend availability from the project root:
+
+```bash
+python --version
+python -c "import sys; print(sys.executable)"
+python -m pip --version
+python -m pip check
+python -c "import numpy, cv2, PIL, torch, torchvision, hydra, omegaconf; print('Core imports OK'); print('CUDA:', torch.cuda.is_available()); print('MPS:', torch.backends.mps.is_available())"
+```
+
+For SAM2 or YOLO, also verify the backend you installed:
+
+```bash
+# SAM2 only
+python -c "from sam2.build_sam import build_sam2; from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator; print('SAM2 imports OK')"
+# YOLO only
+python -c "from ultralytics import YOLO; print('YOLO import OK')"
+```
+
+The commands above are checks you run in your own environment; package import
+success does not validate a checkpoint, model accuracy, or every GPU operation.
+See the detailed installation and troubleshooting steps below. Homebrew is
+**not** needed for Python/Tk when using the supplied Conda setup.
+
+Installation-file verification: requirement syntax and maintained-app import
+coverage were checked, and a Conda dry run resolved the Conda portion on
+macOS ARM64. No existing environment was modified and no fresh pip/SAM2/YOLO
+installation or cross-platform/GPU validation was performed. The dry run does
+not install or resolve the pip dependencies; it is not a full installation test.
+
 ### 1. Choose Python and Open the Project
 
 Use Python 3.11 for the setup below. Python 3.9 cannot evaluate some of the
@@ -625,7 +756,8 @@ type annotations used by the app. SAM2 requires Python 3.10 or newer,
 PyTorch 2.5.1 or newer, and torchvision 0.20.1 or newer; see the
 [official SAM2 installation instructions](https://github.com/facebookresearch/sam2#installation).
 
-On macOS with Homebrew, install Python and its matching Tk support if needed:
+For the **venv alternative** on macOS with Homebrew, install Python and its
+matching Tk support if needed (skip this when using Conda):
 
 ```bash
 brew install python@3.11 python-tk@3.11
@@ -640,7 +772,9 @@ cd Image-Segmentation
 
 ### 2. Create an Environment and Install Dependencies
 
-Run these as separate commands from the project root:
+If you used Conda above, your environment and app packages are already set up;
+go to step 3 for SAM2 or install your other backend from the table above.
+For the **venv alternative**, run these as separate commands from the project root:
 
 ```bash
 python3.11 -m venv .venv
@@ -653,10 +787,10 @@ Create the environment once. Activate it again in each new terminal before
 running the app or installing packages. Using `python -m pip` installs packages
 for the same Python interpreter that runs the app.
 
-`requirements.txt` includes the GUI/image-processing stack, PyTorch, training
-helpers, and experimental extras. Entries labelled optional in comments are
-still installed by `pip install -r requirements.txt`. Versions are not pinned,
-so this is not a locked, validated environment specification.
+`requirements.txt` includes the GUI/image-processing stack, PyTorch, training/
+analysis helpers and completion encoder packages. Unrelated experimental/
+presentation extras have their own opt-in file, `requirements-extras.txt`.
+Versions are not fully pinned; this is not a locked environment specification.
 
 Tkinter is supplied by your Python/system installation, not by pip. Check it with:
 
@@ -717,20 +851,46 @@ python app/plant_segmenter.py
 
 ## Starting Again Later
 
-From the project root:
+With the recommended Conda setup, open a terminal in the project root:
+
+```bash
+conda activate plant-segmenter
+python app/plant_segmenter.py
+```
+
+You do not need to reinstall the packages every time. To stop using the
+environment in that terminal, run `conda deactivate`.
+
+With the venv alternative, from the project root:
 
 ```bash
 source .venv/bin/activate
 python app/plant_segmenter.py
 ```
 
-You can also launch without activating:
+For that venv, you can also launch without activating:
 
 ```bash
 ./.venv/bin/python app/plant_segmenter.py
 ```
 
 ## Installation Troubleshooting
+
+### Conda Is Missing or Activation Fails
+
+Install a Conda distribution first; on Windows, use its Conda/Miniforge prompt.
+On macOS/Linux, if Conda asks you to initialize your shell, run `conda init zsh`
+(or `conda init bash` for Bash), then close and reopen the terminal before
+`conda activate plant-segmenter`. Check existing environments with `conda env list`.
+If that environment already exists, activate it; do not repeatedly create it.
+
+### Tkinter Is Missing or No Display Is Available
+
+Tk is installed by the supplied `environment.yml`; do not run `pip install tkinter`.
+If your manually created Conda environment lacks Tk, create it with `tk` using
+the manual instructions above. A remote/headless HPC shell cannot show desktop
+windows by itself; use an interactive desktop/OnDemand session or a configured
+display. CLI training is separate from launching the GUI.
 
 ### No Module Named `sam2` or `numpy`
 

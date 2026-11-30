@@ -1,0 +1,13 @@
+# Run from the project root: conda env create -f environment.yml
+# This installs the app dependencies, not SAM2/YOLO or model checkpoints.
+name: plant-segmenter
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.11
+  - tk>=8.6
+  - pip
+  - git
+  - pip:
+      - -r requirements.txt

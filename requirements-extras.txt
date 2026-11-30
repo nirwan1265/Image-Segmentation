@@ -1,0 +1,5 @@
+# Optional non-GUI helpers. Install AFTER requirements.txt in the same env.
+# These are not needed to launch the app, measure masks, or run folder exports.
+python-pptx
+seaborn
+gradio

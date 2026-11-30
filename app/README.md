@@ -30,6 +30,23 @@ redesign.
 
 ## How to run
 
+For a new Conda installation, run from the project root:
+
+```bash
+conda env create -f environment.yml
+conda activate plant-segmenter
+python app/plant_segmenter.py
+```
+
+Create it once, activate it again in each new terminal. The environment includes
+Python 3.11, Tk and the app requirements; SAM2 and YOLO must be installed
+separately if using those backends. See the root
+[Conda quick start](../README.md#conda-quick-start-recommended) for backend,
+GPU, verification, and troubleshooting commands. Unrelated experimental helpers
+are in `requirements-extras.txt`, not the app's default install.
+
+Once your environment/backend is set up:
+
 ```bash
 # from the project root
 python app/plant_segmenter.py

@@ -1,32 +1,33 @@
+# Main app and training dependencies; use Python 3.11.
+# Tkinter comes from Python/Conda, NOT pip. See environment.yml and README.md.
+# SAM2 and YOLO are separate opt-in installs; model weights are not packages.
+# Minimum versions are compatibility floors, not a frozen/reproducible lockfile.
+
 # Core GUI/image stack
-numpy
-opencv-python
-Pillow
+numpy>=1.24.4
+opencv-python>=4.7.0
+Pillow>=9.4.0
 
 # PyTorch stack
-torch
-torchvision
+torch>=2.5.1
+torchvision>=0.20.1
 
 # SAM2/Hydra config stack
-hydra-core
-omegaconf
-PyYAML
+hydra-core>=1.3.2
+omegaconf>=2.3
+PyYAML>=6
 
 # Training/analysis helpers
 scipy
 matplotlib
 pandas
-tqdm
+tqdm>=4.66.1
 requests
 
-# Optional: stronger encoder models for target/completion training
+# Stronger encoder/U-Net++ architectures used by the completion workflow
 segmentation-models-pytorch
 timm
 
-# Optional: presentation helper script
-python-pptx
-
-# Optional YOLO backend: install requirements-yolo.txt separately.
-# Experimental helpers
-seaborn
-gradio
+# Optional YOLO backend: requirements-yolo.txt.
+# Optional presentation/experimental helpers: requirements-extras.txt.
+# Optional SAM2 backend: install Meta's implementation as documented in README.md.
