@@ -1414,18 +1414,35 @@ Implementation and validation bookkeeping: [bounded leaf fitting](docs/LEAF_SHAP
 
 ### Leaf Unfolding
 
-Approximate unfolded leaves by mirroring a selected folded part across a fold line:
+Approximate a flat folded flap by reflecting it across an estimated crease:
 
-1. Select 2+ masks in the mask list (parts of a folded leaf)
-2. Click "Preview Unfolding"
-3. Select which mask represents the folded flap
-4. Adjust using:
-   - **Rotation**: `↶`/`↷` buttons (5° steps) or quick buttons (90°, 180°, -90°)
-   - **Fold line**: Automatically estimated from the junction between masks, with angle/position adjustment
-   - **Position**: Drag on the preview to reposition
-   - **Zoom**: `+`/`−` buttons to zoom preview
-5. Click "Update" to merge into a single unfolded mask
-6. Optionally remove the original masks
+1. Segment/select the main leaf and its flap as **2+ masks belonging to the same leaf**. This tool does not automatically identify/split folded tissue from RGB.
+2. Open **Leaf unfolding > Preview Unfolding**. The app proposes the flap and crease from shared outlines, draws the crease in the Original view, and previews the reflection. The role suggestion includes a smaller-flap preference; it is not a learned fold classifier.
+3. Inspect the selected flap radio button and crease. A whole visible-leaf mask plus a flap subset often gives useful outer-edge evidence. For separate disjoint parts, the visible junction can be an occlusion edge rather than the true crease; the tool flags that instead of silently using the flap's main axis.
+4. If needed, choose the correct flap or click **Draw crease (2 points)** and click along the real crease in the Original view. **Auto crease again** restores automatic estimation. Angle controls tweak the crease, not rotate the flap rigidly. Drag adjusts the reflected part's position; Zoom/Fit affect only display.
+5. **Apply** creates a new estimated unfolded mask. Uncertain geometry, excessive reflected overlap or out-of-frame tissue disables Apply until you correct it or explicitly check **Allow warned approximation**. If no crease can be estimated, drawing one is required; the checkbox does not invent a crease.
+6. Choose whether to remove the original parts. **No** keeps them for comparison; Undo restores the previous mask list either way. Preview/Apply/Cancel stay pinned while options scroll.
+
+The reflection uses inverse image/mask mapping and normalized masked color
+interpolation, not rounded forward-pixel splatting followed by gap filling.
+Stationary mask pixels and their colors are preserved; reflected pixels are
+not clamped into stripes at image borders. The source canvas size stays fixed,
+so out-of-frame tissue is dropped and explicitly reported, not silently
+recovered. Oblique pixel-grid resampling is still approximate.
+
+The moved flap is not automatically duplicated at its old position. If the
+main mask does not cover that footprint, tissue hidden underneath remains
+unknown; a warning makes this explicit rather than inventing it. This is not
+3D flattening, curl correction or completion of a leaf hidden by another leaf.
+Even a clear geometric proposal is **not biological confidence**.
+
+Saved RGBA crops now use the unfolded texture shown in the preview, not RGB
+from the old pixel positions. Bundles/manifests include the transformed patch,
+its original-canvas bbox and reflection provenance, allowing correct reload.
+Masks retain original-canvas dimensions. Transformed geometry is marked
+estimated and separated from observed-color measurements. Stale previews
+cannot overwrite changed images/masks. SAM2, YOLO, U-Net and OCR remain separate.
+Implementation and validation: [automatic leaf unfolding](docs/LEAF_UNFOLDING.md).
 
 ## Training Scripts
 
@@ -1436,6 +1453,7 @@ The modular app's supporting files live in `app/`:
 - `app/tip_segmenter_trainer.py` + `app/tip_segmenter_model.py` - Custom segmentation training and inference
 - `app/mask_completion.py` - Mask-only U-Net training, testing, and inference
 - `app/leaf_shape_fitting.py` - Shared silhouettes, bounded geometric registration and pixel-preserving completion
+- `app/leaf_unfolding.py` - Conservative crease/flap proposals and inverse-mapped 2D reflection
 - `app/tab_train.py`, `app/tab_leaf_completion.py`, `app/tab_leaf_unfolding.py` - Workflow panels
 - `app/image_processing.py`, `app/mask_utils.py`, `app/phenotyping.py` - Image processing, mask operations, and phenotype export
 - `app/color_filter.py` + `app/app_visuals.py` - Color filtering and GUI styling

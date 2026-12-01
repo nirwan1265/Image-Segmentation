@@ -6,9 +6,9 @@ tab_leaf_unfolding.py
 Builds the "Leaf Unfolding" tab content.
 
 Unfolding works by MIRRORING the selected (folded) mask across the fold line,
-not by rotating it. The fold line is auto-detected as the junction boundary
-between the two masks. The user can fine-tune the fold line angle and shift
-the mirrored piece with drag.
+not by rotating it. Shared outlines propose a crease; uncertain geometry
+supports an explicit two-point override. Reflection uses inverse raster
+mapping, not rounded point splats or border clamping.
 
 Public function:
     build(app, parent_frame)
@@ -16,6 +16,7 @@ Public function:
 
 import tkinter as tk
 from tkinter import ttk
+from workspace_ui import ScrollRegion
 
 
 def build(app, tab) -> None:
@@ -32,24 +33,29 @@ def build(app, tab) -> None:
     unfold_container.grid_rowconfigure(0, weight=1)
 
     # ── COLUMN 0: Options ─────────────────────────────────────────────────────
-    opt_frame = ttk.Frame(unfold_container, padding=(0, 4, 10, 4))
-    opt_frame.grid(row=0, column=0, sticky="ns")
+    sidebar = ttk.Frame(unfold_container)
+    sidebar.grid(row=0, column=0, sticky='nsew')
+    actions = ttk.Frame(sidebar, padding=4); actions.pack(side='bottom', fill='x')
+    region = ScrollRegion(sidebar, padding=4); region.canvas.configure(width=240)
+    region.pack(fill='both', expand=True)
+    opt_frame = region.content
 
     ttk.Label(
         opt_frame,
         text=(
             "How it works:\n"
             "1. Select 2+ masks (the folded leaf parts).\n"
-            "2. Choose which part is the folded flap.\n"
-            "3. The app mirrors it across the fold line.\n"
-            "4. Fine-tune angle & position, then Apply."
+            "2. Inspect the suggested flap and crease.\n"
+            "3. Draw the crease if the estimate is uncertain.\n"
+            "4. Preview the reflection, then Apply.\n"
+            "This does not automatically split a leaf from RGB."
         ),
         font=("Helvetica", 8), justify="left",
         wraplength=170,
     ).pack(anchor="w", pady=(0, 8))
 
     app._unfold_preview_btn = ttk.Button(
-        opt_frame, text="▶ Preview Unfolding",
+        actions, text="▶ Preview Unfolding",
         command=app._preview_leaf_unfolding,
         style="Accent.TButton")
     app._unfold_preview_btn.pack(fill="x", pady=(0, 10))
@@ -62,15 +68,23 @@ def build(app, tab) -> None:
     app._unfold_mask_var = tk.StringVar(value="mask_1")
     app._unfold_mask_frame = ttk.Frame(opt_frame)
     app._unfold_mask_frame.pack(fill="x", pady=(4, 8))
+    app._unfold_quality = tk.StringVar(value='Select masks belonging to one folded leaf.')
+    ttk.Label(opt_frame, textvariable=app._unfold_quality, wraplength=215,
+              style='Muted.TLabel').pack(fill='x', pady=5)
+    ttk.Button(opt_frame, text='Auto crease again', command=app._unfold_auto_crease).pack(fill='x', pady=3)
+    ttk.Button(opt_frame, text='Draw crease (2 points)', command=app._unfold_draw_crease).pack(fill='x', pady=3)
+    app._unfold_allow_warning = tk.BooleanVar(value=False)
+    ttk.Checkbutton(opt_frame, text='Allow warned approximation', variable=app._unfold_allow_warning,
+                    command=app._unfold_update_preview).pack(anchor='w', pady=4)
     # Radio buttons populated dynamically
 
     ttk.Separator(opt_frame, orient="horizontal").pack(fill="x", pady=6)
 
     # ── Fold line angle (fine-tune) ───────────────────────────────────────────
-    ttk.Label(opt_frame, text="Fold line angle:",
+    ttk.Label(opt_frame, text="Fold line angle tweak:",
               font=("Helvetica", 9, "bold")).pack(anchor="w")
     ttk.Label(opt_frame,
-              text="(auto-detected from junction;\nadjust if result looks off)",
+              text="(outline-based proposal;\nnot a calibrated confidence score)",
               font=("Helvetica", 7), justify="left").pack(anchor="w")
 
     rot_frame = ttk.Frame(opt_frame)
@@ -84,7 +98,7 @@ def build(app, tab) -> None:
 
     quick_frame = ttk.Frame(opt_frame)
     quick_frame.pack(fill="x", pady=2)
-    for label, angle in [("90°", 90), ("180°", 180), ("-90°", -90)]:
+    for label, angle in [("-45°", -45), ("0°", 0), ("45°", 45), ("90°", 90)]:
         ttk.Button(quick_frame, text=label, width=4,
                    command=lambda a=angle: app._unfold_set_rotation(a)
                    ).pack(side="left", padx=2)
@@ -108,7 +122,7 @@ def build(app, tab) -> None:
     ttk.Separator(opt_frame, orient="horizontal").pack(fill="x", pady=6)
 
     # ── Action buttons ────────────────────────────────────────────────────────
-    btn_frame = ttk.Frame(opt_frame)
+    btn_frame = ttk.Frame(actions)
     btn_frame.pack(fill="x", pady=6)
     app._unfold_update_btn = ttk.Button(
         btn_frame, text="✓ Apply",
@@ -131,6 +145,9 @@ def build(app, tab) -> None:
         highlightthickness=1,
         highlightbackground=app.colors['border'])
     app._unfold_orig_canvas.grid(row=0, column=0, sticky="nsew")
+    app._unfold_orig_canvas.bind('<Button-1>', app._unfold_crease_click)
+    app._unfold_orig_canvas.bind('<Configure>', app._unfold_resize_preview)
+    app.root.bind('<Escape>', app._unfold_cancel_draw, add='+')
 
     # ── COLUMN 2: Unfolded result ─────────────────────────────────────────────
     unfold_lf = ttk.LabelFrame(unfold_container,
@@ -143,6 +160,7 @@ def build(app, tab) -> None:
         highlightthickness=1,
         highlightbackground=app.colors['border'])
     app._unfold_result_canvas.grid(row=0, column=0, sticky="nsew")
+    app._unfold_result_canvas.bind('<Configure>', app._unfold_resize_preview)
 
     # Drag bindings on result canvas to shift the mirrored piece
     app._unfold_result_canvas.bind("<Button-1>",       app._unfold_drag_start)
@@ -166,7 +184,7 @@ def build(app, tab) -> None:
     # ── Stats ─────────────────────────────────────────────────────────────────
     app._unfold_stats_label = ttk.Label(
         unfold_container,
-        text="Select 2+ masks — the smaller one is usually the folded flap",
+        text="Select the whole visible leaf/main part and its flap; inspect the estimated crease.",
         font=("Helvetica", 9))
     app._unfold_stats_label.grid(row=2, column=0, columnspan=3,
                                   sticky="w", pady=(4, 0))
@@ -178,5 +196,8 @@ def build(app, tab) -> None:
     app._unfold_masks          = []
     app._unfold_pending        = None
     app._unfold_drag_start_pos = None
-    # pivot_var still needed by _get_unfold_pivot for fold line detection
-    app._unfold_pivot_var      = tk.StringVar(value="junction")
+    app._unfold_current_crease = None
+    app._unfold_manual = None
+    app._unfold_points = []
+    app._unfold_draw_mode = False
+    app._unfold_line_cache = {}

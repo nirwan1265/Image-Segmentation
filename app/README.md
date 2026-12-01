@@ -49,6 +49,30 @@ separate from inferred geometry. No model/dependency/environment changes.
 
 Implementation and verification: [leaf shape fitting log](../docs/LEAF_SHAPE_FITTING.md).
 
+### Automatic Leaf Unfolding
+
+Select the main leaf and folded flap masks (same leaf), then use **Leaf
+unfolding > Preview Unfolding**. The app proposes the flap/crease from shared
+outlines and shows the crease on the Original image. A whole visible leaf
+mask with a flap subset often provides better evidence than disjoint parts.
+It does not automatically segment folds from RGB. Crease geometry scores are
+heuristics, not biological confidence.
+
+Use the flap radio buttons or **Draw crease (2 points)** when needed. Angle
+controls tweak the crease; dragging shifts the reflection. Bad/ambiguous
+geometry, overlap and clipping require correction or explicit **Allow warned
+approximation** acknowledgment before Apply. A missing crease must be drawn.
+Preview/Apply/Cancel are pinned; options scroll.
+
+Reflection uses inverse raster mapping with normalized masked RGB, preserving
+stationary pixels/colors and avoiding clamped border stripes or uncolored gap
+fills. The canvas is unchanged; out-of-frame loss is reported. No hidden base
+tissue is invented where the old flap was, and the operation is not 3D/curl
+reconstruction. Apply is stale-preview guarded and undoable; originals can be
+kept. Inferred geometry is flagged estimated. RGBA exports, annotated reports
+and bundle/CSV reload use stored transformed texture, with crease/matrix and
+patch-bbox provenance. Details: [unfolding log](../docs/LEAF_UNFOLDING.md).
+
 ### Optional Reviewed Text Names
 
 Setup now includes **Text labels (optional)**, off by default per image. With
@@ -421,8 +445,8 @@ app/
 │   #   shape galleries: Geometric Shapes (Ovate, Lanceolate, …)
 │   #                    Crop Species (Maize, Tomato, …)
 ├── leaf_shape_fitting.py    ← shared template rasters, bounded fit, safe mask application
-├── tab_leaf_unfolding.py    ← Training panel › "Leaf Unfolding" tab
-│   #   mirrors the folded mask across an auto-detected fold line
+├── tab_leaf_unfolding.py    ← Leaf Unfolding workspace
+├── leaf_unfolding.py        ← crease proposals, inverse reflection, uncertainty diagnostics
 ├── color_filter.py          ← colour-based mask filter
 │   #   2D Hue×Saturation picker + Value slider, multi-rectangle selections,
 │   #   eyedropper pick from the preview canvas

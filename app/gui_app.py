@@ -2893,6 +2893,17 @@ class LeafSegmenterGUI:
                 raise ValueError("Predicted-pixel provenance is not aligned with the loaded mask.")
             meta["extended_bool"] = extension > 0
             meta["predicted"] = True
+        texture=self._resolve_manifest_path(folder,item.get('unfolded_image_png'))
+        if texture:
+            bbox=mask_exports.parse_bbox(item.get('unfolded_image_bbox')) or item.get('bbox')
+            bbox=mask_exports.parse_bbox(bbox)
+            if bbox is None: raise ValueError('Unfolded image needs its original-canvas bbox.')
+            x,y,w,h=bbox
+            patch=ensure_uint8_rgb(Image.open(texture))
+            if x<0 or y<0 or x+w>shape[1] or y+h>shape[0] or patch.shape!=(h,w,3):
+                raise ValueError('Stored unfolded image does not match its bbox.')
+            meta.update(unfolded=True,unfolded_image=patch,unfolded_bbox=bbox,geometry_source='estimated_or_completed')
+            if item.get('unfolding_json'): meta['unfolding']=json.loads(item['unfolding_json'])
         return meta
 
 
@@ -4204,65 +4215,116 @@ class LeafSegmenterGUI:
     # ════════════════════════════════════════════════════════════════════════
 
     def _preview_leaf_unfolding(self):
-        """Preview unfolding of selected masks."""
+        """Propose a flap/crease from selected parts; do not silently force bad fits."""
+        from leaf_unfolding import suggest_flap
+        import hashlib
         sel = list(self.lb.curselection())
-        if len(sel) < 2:
-            messagebox.showwarning("Leaf Unfolding", "Select at least 2 masks to unfold.")
+        if self.sr is None or len(sel) < 2:
+            messagebox.showwarning('Leaf Unfolding', 'Select the main leaf mask and its folded flap (same leaf).')
             return
-        if self.sr is None or not self.sr.masks:
-            messagebox.showwarning("Leaf Unfolding", "No masks available.")
+        masks = [np.asarray(self.sr.masks[i]['segmentation'], dtype=bool) for i in sel]
+        if any(mask.shape != self.sr.img_color.shape[:2] or not mask.any() for mask in masks):
+            messagebox.showwarning('Leaf Unfolding', 'Use nonempty masks aligned to the original image.')
             return
-
-        # Reset state
-        self._unfold_rotation_angle = 0
-        self._unfold_offset = [0, 0]
-        self._unfold_flip_h = False
-        self._unfold_flip_v = False
-        self._unfold_angle_label.configure(text="0°")
-        self._unfold_offset_label.configure(text="(0, 0)")
-
-        # Store selected masks AND their image data
-        self._unfold_masks = []
-        img = self.sr.img_color  # Original image
-        for idx in sel:
-            mask = self.sr.masks[idx]["segmentation"].astype(bool)
-            # Extract image pixels for this mask (full image, masked)
-            img_masked = img.copy()
-            img_masked[~mask] = 0  # Zero out pixels outside mask
-            self._unfold_masks.append({
-                'idx': idx,
-                'mask': mask.copy(),
-                'original': mask.copy(),
-                'img': img_masked,  # Image with only this mask's pixels
-                'img_original': img_masked.copy(),  # Keep original for reset
-            })
-
-        # Populate mask selection radio buttons
-        for widget in self._unfold_mask_frame.winfo_children():
-            widget.destroy()
-
-        self._unfold_mask_var.set("mask_0")  # Default to first mask
-        for i, m in enumerate(self._unfold_masks):
-            area = int(m['mask'].sum())
-            rb = ttk.Radiobutton(self._unfold_mask_frame, text=f"Mask {i+1} ({area:,} px)",
-                                  variable=self._unfold_mask_var, value=f"mask_{i}",
-                                  command=self._unfold_update_preview)
-            rb.pack(anchor="w")
-
-        # Draw original (combined masks with different colors)
-        self._draw_unfold_original()
-
-        # Draw unfolded preview
+        self._unfold_rotation_angle = 0; self._unfold_offset = [0, 0]
+        self._unfold_manual = None; self._unfold_draw_mode = False; self._unfold_points = []
+        self._unfold_orig_canvas.configure(cursor='')
+        self._unfold_allow_warning.set(False)
+        self._unfold_angle_label.configure(text='0 degrees'); self._unfold_offset_label.configure(text='(0, 0)')
+        self._unfold_source_result = self.sr; self._unfold_source_path = str(self.img_path or '')
+        image = self.sr.img_color.copy()
+        self._unfold_source_hash = hashlib.sha256(image.tobytes()).hexdigest()
+        self._unfold_masks = [dict(idx=i, mask=mask.copy(), original=mask.copy(),
+                                   img=image, img_original=image) for i, mask in zip(sel, masks)]
+        index, crease, warning = suggest_flap(masks)
+        self._unfold_role_warning = warning
+        self._unfold_line_cache = {index: crease}
+        for widget in self._unfold_mask_frame.winfo_children(): widget.destroy()
+        self._unfold_mask_var.set(f'mask_{index}')
+        for i, mask in enumerate(masks):
+            ttk.Radiobutton(self._unfold_mask_frame, text=f'Region {sel[i]:03d} ({int(mask.sum()):,} px)',
+                variable=self._unfold_mask_var, value=f'mask_{i}', command=self._unfold_choose_flap).pack(anchor='w')
         self._unfold_update_preview()
 
-        # Enable update button
-        self._unfold_update_btn.configure(state="normal")
+    def _unfold_choose_flap(self):
+        self._unfold_manual = None; self._unfold_points = []; self._unfold_draw_mode = False
+        self._unfold_role_warning = ''; self._unfold_allow_warning.set(False)
+        self._unfold_orig_canvas.configure(cursor='')
+        self._unfold_update_preview()
 
-        # Update stats
-        total_area = sum(int(m['mask'].sum()) for m in self._unfold_masks)
-        self._unfold_stats_label.configure(text=f"Selected {len(sel)} masks, total area: {total_area:,} px")
+    def _unfold_auto_crease(self):
+        self._unfold_manual = None; self._unfold_points = []; self._unfold_draw_mode = False
+        self._unfold_line_cache = {}; self._unfold_allow_warning.set(False)
+        self._unfold_rotation_angle = 0; self._unfold_offset = [0, 0]
+        self._unfold_angle_label.configure(text='0 degrees'); self._unfold_offset_label.configure(text='(0, 0)')
+        self._unfold_update_preview()
 
-        self.set_status(f"Previewing unfold of {len(sel)} masks", "info")
+    def _unfold_draw_crease(self):
+        if not self._unfold_masks:
+            messagebox.showwarning('Crease', 'Preview the selected leaf parts first.'); return
+        self._unfold_draw_mode = True; self._unfold_points = []
+        self._unfold_orig_canvas.configure(cursor='crosshair')
+        self._unfold_quality.set('Click two points along the actual crease in the Original view. Esc cancels.')
+        self._draw_unfold_original()
+
+    def _unfold_cancel_draw(self, event=None):
+        if not getattr(self, '_unfold_draw_mode', False): return
+        self._unfold_draw_mode = False; self._unfold_points = []
+        self._unfold_orig_canvas.configure(cursor='')
+        self._unfold_update_preview()
+        return 'break'
+
+    def _unfold_crease_click(self, event):
+        if not getattr(self, '_unfold_draw_mode', False) or not hasattr(self, '_unfold_crop_bounds'): return
+        from leaf_unfolding import manual_crease
+        y1,y2,x1,x2 = self._unfold_crop_bounds
+        canvas = self._unfold_orig_canvas; scale = getattr(canvas, '_scale', 1.)
+        left=(canvas.winfo_width()-(x2-x1)*scale)/2; top=(canvas.winfo_height()-(y2-y1)*scale)/2
+        x=x1+(event.x-left)/scale; y=y1+(event.y-top)/scale
+        if not x1 <= x < x2 or not y1 <= y < y2: return
+        self._unfold_points.append((x,y))
+        if len(self._unfold_points)==2:
+            try:
+                self._unfold_manual=manual_crease(*self._unfold_points)
+                self._unfold_draw_mode=False; canvas.configure(cursor='')
+                self._unfold_rotation_angle=0; self._unfold_offset=[0,0]
+                self._unfold_angle_label.configure(text='0 degrees'); self._unfold_offset_label.configure(text='(0, 0)')
+                self._unfold_allow_warning.set(False); self._unfold_role_warning=''
+                self._unfold_update_preview()
+            except ValueError as exc:
+                self._unfold_points=[]; self._unfold_quality.set(str(exc))
+        else: self._draw_unfold_original()
+
+    def _unfold_overlay_crease(self):
+        canvas=self._unfold_orig_canvas; canvas.delete('crease-guide')
+        if not hasattr(self, '_unfold_crop_bounds'): return
+        y1,y2,x1,x2=self._unfold_crop_bounds; scale=getattr(canvas, '_scale',1.)
+        left=(canvas.winfo_width()-(x2-x1)*scale)/2; top=(canvas.winfo_height()-(y2-y1)*scale)/2
+        def point(p): return (left+(p[0]-x1)*scale,top+(p[1]-y1)*scale)
+        for p in getattr(self, '_unfold_points', []):
+            cx,cy=point(p); canvas.create_oval(cx-4,cy-4,cx+4,cy+4,outline='#84bfff',width=2,tags='crease-guide')
+        crease=getattr(self, '_unfold_current_crease', None)
+        if crease is not None:
+            # The crease direction receives the same angle tweak as the reflection.
+            a=np.radians(self._unfold_rotation_angle); c,s=np.cos(a),np.sin(a)
+            direction=np.array([[c,-s],[s,c]])@np.asarray(crease.direction)
+            pivot=np.asarray(crease.pivot); length=np.hypot(x2-x1,y2-y1)
+            a,b=point(pivot-direction*length),point(pivot+direction*length)
+            # Clip the guide to the displayed source image, not the mask geometry.
+            ok,p1,p2=cv2.clipLine((int(left),int(top),max(1,int((x2-x1)*scale)),max(1,int((y2-y1)*scale))),
+                                 tuple(map(int,a)),tuple(map(int,b)))
+            if ok: canvas.create_line(*p1,*p2,fill='#eac17a',width=2,dash=(5,3),tags='crease-guide')
+
+    def _unfold_resize_preview(self, event=None):
+        if not getattr(self, '_unfold_masks', None) or getattr(self, '_unfold_layout_job', None) is not None: return
+        self._unfold_layout_job=self.root.after_idle(self._unfold_redraw_canvases)
+
+    def _unfold_redraw_canvases(self):
+        self._unfold_layout_job=None
+        if not self._unfold_masks: return
+        self._draw_unfold_original()
+        if self._unfold_pending:
+            self._draw_unfold_result(self._unfold_pending['result'],self._unfold_pending['fold_idx'])
 
     def _draw_unfold_original(self):
         """Draw the original masks on the unfold original canvas."""
@@ -4305,268 +4367,47 @@ class LeafSegmenterGUI:
         self._unfold_crop_bounds = (y1, y2, x1, x2)
 
         # Draw on canvas
-        self._draw_rgb_on_canvas(self._unfold_orig_canvas, vis_crop, 250, 250)
+        self._draw_rgb_on_canvas(self._unfold_orig_canvas, vis_crop, 250, 250,
+                                 zoom=getattr(self, '_unfold_zoom', 1.0))
+        self._unfold_overlay_crease()
 
     def _unfold_update_preview(self):
-        """
-        Update the unfolded preview.
-
-        Core concept: a folded leaf is its mirror image across the fold line.
-        We detect the fold line as the junction boundary between the two masks,
-        fit a line through it, then reflect the selected (folded) mask across
-        that line.  The result is placed beside the stationary mask — giving the
-        realistic unfolded appearance.
-
-        The rotation control now fine-tunes the fold-line angle.
-        The offset control lets you shift the mirrored piece.
-        """
-        if not self._unfold_masks:
-            return
-
-        mask_idx_str = self._unfold_mask_var.get()
+        """Use a cached outline-based crease and inverse-map the folded flap."""
+        from leaf_unfolding import estimate_crease, unfold
+        if not self._unfold_masks: return
+        self._unfold_pending=None; self._unfold_update_btn.configure(state='disabled')
         try:
-            fold_idx = int(mask_idx_str.split("_")[1])
-        except (IndexError, ValueError):
-            fold_idx = 0
-
-        h, w = self._unfold_masks[0]['original'].shape
-        result_mask = np.zeros((h, w), dtype=bool)
-        result_img  = np.zeros((h, w, 3), dtype=np.uint8)
-
-        fold_mask   = self._unfold_masks[fold_idx]['original']
-        static_mask = np.zeros((h, w), dtype=bool)
-        for i, m in enumerate(self._unfold_masks):
-            if i != fold_idx:
-                static_mask |= m['original']
-
-        # ── 1. Find fold line ──────────────────────────────────────────────────
-        # Dilate both masks and find their overlap zone (junction)
-        k = np.ones((7, 7), np.uint8)
-        d_fold   = cv2.dilate(fold_mask.astype(np.uint8),   k, iterations=4)
-        d_static = cv2.dilate(static_mask.astype(np.uint8), k, iterations=4)
-        junction = np.logical_and(d_fold > 0, d_static > 0)
-
-        if junction.any():
-            jys, jxs = np.nonzero(junction)
-            pts = np.stack([jxs, jys], axis=1).astype(np.float32)
-            mu  = pts.mean(axis=0)
-            pts_c = pts - mu
-            _, _, Vt = np.linalg.svd(pts_c, full_matrices=False)
-            fold_dir = Vt[0]   # unit vector along fold line
-        else:
-            # Fallback: use PCA major axis of the folded mask itself
-            fys, fxs = np.nonzero(fold_mask)
-            pts = np.stack([fxs, fys], axis=1).astype(np.float32)
-            mu  = pts.mean(axis=0)
-            pts_c = pts - mu
-            _, _, Vt = np.linalg.svd(pts_c, full_matrices=False)
-            fold_dir = Vt[0]
-            mu = pts.mean(axis=0)
-
-        # ── 2. Apply user rotation tweak to fold line angle ───────────────────
-        extra_rad = np.radians(self._unfold_rotation_angle)
-        cos_e, sin_e = np.cos(extra_rad), np.sin(extra_rad)
-        fold_dir = np.array([
-            fold_dir[0] * cos_e - fold_dir[1] * sin_e,
-            fold_dir[0] * sin_e + fold_dir[1] * cos_e,
-        ])
-        fold_dir /= np.linalg.norm(fold_dir) + 1e-9
-
-        # ── 3. Reflect the folded mask across the fold line ───────────────────
-        pivot = mu.astype(float)          # point on the fold line
-        nx, ny = -fold_dir[1], fold_dir[0]  # normal to fold line
-
-        # Build reflection matrix:  P' = P - 2*(P-pivot)·n̂ * n̂
-        fys2, fxs2 = np.nonzero(fold_mask)
-        if len(fxs2) == 0:
-            return
-
-        coords = np.stack([fxs2.astype(float), fys2.astype(float)], axis=1)
-        diff   = coords - pivot
-        proj   = (diff[:, 0] * nx + diff[:, 1] * ny)[:, None]
-        reflected = coords - 2 * proj * np.array([nx, ny])
-
-        # Apply user offset
-        reflected[:, 0] += self._unfold_offset[0]
-        reflected[:, 1] += self._unfold_offset[1]
-
-        rx = np.clip(np.round(reflected[:, 0]).astype(int), 0, w - 1)
-        ry = np.clip(np.round(reflected[:, 1]).astype(int), 0, h - 1)
-
-        mirrored_mask = np.zeros((h, w), dtype=bool)
-        mirrored_mask[ry, rx] = True
-
-        # Close small gaps from rounding
-        mirrored_mask = cv2.morphologyEx(
-            mirrored_mask.astype(np.uint8),
-            cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)
-        ).astype(bool)
-
-        # ── 4. Build mirrored image pixels ────────────────────────────────────
-        img_orig = self._unfold_masks[fold_idx]['img_original']
-        src_coords = (fys2, fxs2)
-        dst_ry = np.clip(np.round(reflected[:, 1]).astype(int), 0, h - 1)
-        dst_rx = np.clip(np.round(reflected[:, 0]).astype(int), 0, w - 1)
-        mirrored_img = np.zeros((h, w, 3), dtype=np.uint8)
-        mirrored_img[dst_ry, dst_rx] = img_orig[fys2, fxs2]
-
-        # ── 5. Compose result: static + mirrored ──────────────────────────────
-        result_mask = static_mask | mirrored_mask
-        for i, m in enumerate(self._unfold_masks):
-            if i != fold_idx:
-                result_img[m['original']] = m['img_original'][m['original']]
-        result_img[mirrored_mask] = mirrored_img[mirrored_mask]
-
-        # Store pending for apply
-        self._unfold_pending = {
-            'masks':      self._unfold_masks,
-            'result':     result_mask,
-            'result_img': result_img,
-            'fold_idx':   fold_idx,
-            'fold_dir':   fold_dir,
-            'pivot':      pivot,
-            'mirrored_mask': mirrored_mask,
-        }
-
-        self._draw_unfold_result(result_mask, fold_idx)
-
-    def _get_unfold_pivot(self, rotate_idx: int) -> tuple:
-        """Get the pivot point for rotation."""
-        if not self._unfold_masks:
-            return (0, 0)
-
-        mask_to_rotate = self._unfold_masks[rotate_idx]['original']
-        pivot_mode = self._unfold_pivot_var.get()
-
-        if pivot_mode == "center":
-            # Use center of the mask to rotate
-            ys, xs = np.nonzero(mask_to_rotate)
-            if len(ys) > 0:
-                return (int(xs.mean()), int(ys.mean()))
-            return (0, 0)
-
-        else:  # junction mode - find closest point between masks
-            # Find the junction/overlap area between the rotating mask and others
-            other_combined = np.zeros_like(mask_to_rotate, dtype=bool)
-            for i, m in enumerate(self._unfold_masks):
-                if i != rotate_idx:
-                    other_combined |= m['original']
-
-            # Dilate both masks slightly and find intersection
-            kernel = np.ones((5, 5), np.uint8)
-            dilated_rotate = cv2.dilate(mask_to_rotate.astype(np.uint8), kernel, iterations=3)
-            dilated_other = cv2.dilate(other_combined.astype(np.uint8), kernel, iterations=3)
-
-            junction = np.logical_and(dilated_rotate > 0, dilated_other > 0)
-
-            if junction.any():
-                ys, xs = np.nonzero(junction)
-                return (int(xs.mean()), int(ys.mean()))
-
-            # Fallback to center of rotating mask
-            ys, xs = np.nonzero(mask_to_rotate)
-            if len(ys) > 0:
-                return (int(xs.mean()), int(ys.mean()))
-            return (0, 0)
-
-    def _rotate_mask(self, mask: np.ndarray, angle: float, pivot: tuple,
-                     offset: tuple = (0, 0)) -> np.ndarray:
-        """Rotate a mask around a pivot point."""
-        if angle == 0 and offset == (0, 0):
-            return mask.copy()
-
-        h, w = mask.shape
-        px, py = pivot
-
-        # Create rotation matrix
-        M = cv2.getRotationMatrix2D((px, py), -angle, 1.0)  # Negative for clockwise
-
-        # Add translation offset
-        M[0, 2] += offset[0]
-        M[1, 2] += offset[1]
-
-        # Apply transformation
-        rotated = cv2.warpAffine(mask.astype(np.uint8) * 255, M, (w, h),
-                                  flags=cv2.INTER_NEAREST,
-                                  borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-
-        return rotated > 127
-
-    def _rotate_image(self, img: np.ndarray, angle: float, pivot: tuple,
-                      offset: tuple = (0, 0)) -> np.ndarray:
-        """Rotate an RGB image around a pivot point."""
-        if angle == 0 and offset == (0, 0):
-            return img.copy()
-
-        h, w = img.shape[:2]
-        px, py = pivot
-
-        # Create rotation matrix
-        M = cv2.getRotationMatrix2D((px, py), -angle, 1.0)  # Negative for clockwise
-
-        # Add translation offset
-        M[0, 2] += offset[0]
-        M[1, 2] += offset[1]
-
-        # Apply transformation with bilinear interpolation for smooth results
-        rotated = cv2.warpAffine(img, M, (w, h),
-                                  flags=cv2.INTER_LINEAR,
-                                  borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
-
-        return rotated
-
-    def _flip_mask(self, mask: np.ndarray, pivot: tuple, flip_h: bool, flip_v: bool) -> np.ndarray:
-        """Flip a mask around a pivot point."""
-        if not flip_h and not flip_v:
-            return mask.copy()
-
-        h, w = mask.shape
-        px, py = pivot
-
-        result = mask.copy()
-
-        if flip_h:
-            # Flip horizontally around pivot
-            # Create coordinate grid
-            coords_x = np.arange(w)
-            new_x = 2 * px - coords_x
-            new_x = np.clip(new_x, 0, w - 1).astype(int)
-            result = result[:, new_x]
-
-        if flip_v:
-            # Flip vertically around pivot
-            coords_y = np.arange(h)
-            new_y = 2 * py - coords_y
-            new_y = np.clip(new_y, 0, h - 1).astype(int)
-            result = result[new_y, :]
-
-        return result
-
-    def _flip_image(self, img: np.ndarray, pivot: tuple, flip_h: bool, flip_v: bool) -> np.ndarray:
-        """Flip an RGB image around a pivot point."""
-        if not flip_h and not flip_v:
-            return img.copy()
-
-        h, w = img.shape[:2]
-        px, py = pivot
-
-        result = img.copy()
-
-        if flip_h:
-            # Flip horizontally around pivot
-            coords_x = np.arange(w)
-            new_x = 2 * px - coords_x
-            new_x = np.clip(new_x, 0, w - 1).astype(int)
-            result = result[:, new_x, :]
-
-        if flip_v:
-            # Flip vertically around pivot
-            coords_y = np.arange(h)
-            new_y = 2 * py - coords_y
-            new_y = np.clip(new_y, 0, h - 1).astype(int)
-            result = result[new_y, :, :]
-
-        return result
+            fold_idx=int(self._unfold_mask_var.get().split('_')[1])
+            if not 0 <= fold_idx < len(self._unfold_masks): raise ValueError('Choose the folded part.')
+            flap=self._unfold_masks[fold_idx]['original']
+            static=np.logical_or.reduce([m['original'] for i,m in enumerate(self._unfold_masks) if i!=fold_idx])
+            crease=getattr(self, '_unfold_manual', None)
+            if crease is None:
+                cache=getattr(self, '_unfold_line_cache', {})
+                if fold_idx not in cache: cache[fold_idx]=estimate_crease(static,flap)
+                self._unfold_line_cache=cache; crease=cache[fold_idx]
+            if crease is None: raise ValueError('No reliable crease found. Draw two crease points in the Original view.')
+            self._unfold_current_crease=crease
+            result=unfold(static,flap,self._unfold_masks[0]['img_original'],crease,
+                          self._unfold_rotation_angle,tuple(self._unfold_offset))
+            warnings=result['warnings']
+            if getattr(self, '_unfold_role_warning', ''): warnings=[self._unfold_role_warning]+warnings
+            method='Drawn crease' if crease.method=='manual_two_points' else 'Automatic geometric proposal'
+            self._unfold_quality.set(method+'. '+(' '.join(warnings) if warnings else
+                'Clear outline fit; inspect the preview before Apply. This is not biological confidence.'))
+            self._unfold_pending=dict(masks=self._unfold_masks,result=result['mask'],result_img=result['image'],
+                fold_idx=fold_idx,fold_dir=np.asarray(crease.direction),pivot=np.asarray(crease.pivot),
+                mirrored_mask=result['mirrored_mask'],transformed_only=result['transformed_only'],
+                matrix=result['matrix'],crease=crease.info(),warnings=warnings,
+                clipped_fraction=result['clipped_fraction'],overlap_fraction=result['overlap_fraction'])
+            if not warnings or self._unfold_allow_warning.get(): self._unfold_update_btn.configure(state='normal')
+            self._draw_unfold_original(); self._draw_unfold_result(result['mask'],fold_idx)
+            self._unfold_stats_label.configure(text=f"Estimated unfolded area: {int(result['mask'].sum()):,} px | "
+                f"overlap: {result['overlap_fraction']:.1%} | out of frame: {result['clipped_fraction']:.1%}")
+        except (ValueError,IndexError) as exc:
+            self._unfold_current_crease=None; self._unfold_quality.set(str(exc))
+            self._draw_unfold_original(); self._unfold_result_canvas.delete('all')
+            self._unfold_stats_label.configure(text='No approved transformation: draw/adjust the crease.')
 
     def _draw_unfold_result(self, result: np.ndarray, rotate_idx: int):
         """Draw the unfolded result on the canvas."""
@@ -4754,79 +4595,50 @@ class LeafSegmenterGUI:
         self._unfold_update_preview()
 
     def _apply_leaf_unfolding(self):
-        self._push_undo("leaf unfolding")
-        """Apply the unfolding - merge masks into one."""
-        if not hasattr(self, '_unfold_pending') or self._unfold_pending is None:
-            messagebox.showwarning("Leaf Unfolding", "No pending unfold. Click 'Preview Selected' first.")
-            return
-
-        pending = self._unfold_pending
-        result = pending['result']
-        result_img = pending.get('result_img', None)  # Combined/transformed image
-        original_indices = [m['idx'] for m in pending['masks']]
-
-        # Calculate area
-        result_area = int(result.sum())
-
-        # Calculate bounding box
-        ys, xs = np.nonzero(result)
-        if len(ys) == 0:
-            messagebox.showwarning("Leaf Unfolding", "Result mask is empty.")
-            return
-
-        x1, x2 = int(xs.min()), int(xs.max())
-        y1, y2 = int(ys.min()), int(ys.max())
-        bbox = [x1, y1, x2 - x1 + 1, y2 - y1 + 1]
-
-        # Crop the combined image to bbox for storage
-        unfolded_img_crop = None
-        if result_img is not None:
-            unfolded_img_crop = result_img[y1:y2+1, x1:x2+1].copy()
-
-        # Add new combined mask
-        self.sr.masks.append({
-            "segmentation": result.astype(np.uint8),
-            "bbox": bbox,
-            "area": float(result_area),
-            "meta": {
-                "unfolded": True,
-                "source_indices": original_indices,
-                "rotation_angle": self._unfold_rotation_angle,
-                "offset": tuple(self._unfold_offset),
-                "unfolded_image": unfolded_img_crop,  # Store the transformed image
-            }
-        })
-
-        # Optionally remove original masks (in reverse order to maintain indices)
-        # Ask user first
-        remove = messagebox.askyesno("Leaf Unfolding",
-            f"Unfolded mask created ({result_area:,} px).\n\n"
-            f"Remove the original {len(original_indices)} masks?")
-
+        """Create an estimated transformed record only after explicit preview approval."""
+        import hashlib
+        pending=getattr(self, '_unfold_pending', None)
+        if not pending:
+            messagebox.showwarning('Leaf Unfolding','Preview a valid crease first.'); return
+        if pending['warnings'] and not self._unfold_allow_warning.get():
+            messagebox.showwarning('Check crease','Draw/adjust the crease, or explicitly acknowledge the approximation.'); return
+        if (self.sr is not getattr(self, '_unfold_source_result', None) or
+                str(self.img_path or '')!=self._unfold_source_path or
+                hashlib.sha256(self.sr.img_color.tobytes()).hexdigest()!=self._unfold_source_hash or
+                any(m['idx']>=len(self.sr.masks) or not np.array_equal(
+                    self.sr.masks[m['idx']]['segmentation'],m['original']) for m in pending['masks'])):
+            messagebox.showwarning('Stale unfolding','Image or selected masks changed. Preview again.'); return
+        result=pending['result']; indices=[m['idx'] for m in pending['masks']]
+        if not result.any(): messagebox.showwarning('Leaf Unfolding','Result is empty.'); return
+        x,y,w,h=cv2.boundingRect(result.astype(np.uint8))
+        remove=messagebox.askyesno('Leaf Unfolding','Create the unfolded mask. Remove the original parts? '
+            'Choose No to keep them for comparison.',default='no',parent=self.root)
+        self._push_undo('leaf unfolding')
+        self.sr.masks.append(dict(segmentation=result.copy(),bbox=[x,y,w,h],area=int(result.sum()),meta=dict(
+            unfolded=True,geometry_source='estimated_or_completed',source_indices=indices,
+            rotation_angle=self._unfold_rotation_angle,offset=tuple(self._unfold_offset),
+            extended_bool=pending['transformed_only'].copy(),
+            unfolding=dict(crease=pending['crease'],matrix=pending['matrix'].tolist(),
+                flap_source_index=indices[pending['fold_idx']],warnings=list(pending['warnings']),
+                acknowledged_uncertainty=bool(pending['warnings']),clipped_fraction=pending['clipped_fraction'],
+                overlap_fraction=pending['overlap_fraction']),
+            unfolded_image=pending['result_img'][y:y+h,x:x+w].copy(),unfolded_bbox=[x,y,w,h])))
         if remove:
-            for idx in sorted(original_indices, reverse=True):
-                del self.sr.masks[idx]
-
-        # Rebuild mask list
-        self._rebuild_mask_list()
-
-        # Select the new mask
-        self.lb.selection_clear(0, tk.END)
-        if remove:
-            self.lb.selection_set(len(self.sr.masks) - 1)
-        else:
-            self.lb.selection_set(tk.END)
-        self.on_select_mask()
-
-        # Clear state
-        self._cancel_leaf_unfolding()
-
-        self.set_status(f"Unfolded {len(original_indices)} masks: {result_area:,} px", "success")
+            for idx in sorted(indices,reverse=True): del self.sr.masks[idx]
+        self._rebuild_mask_list(); self.lb.selection_clear(0,tk.END); self.lb.selection_set(tk.END)
+        self.on_select_mask(); self._cancel_leaf_unfolding()
+        self.set_status(f'Created estimated unfolded mask: {int(result.sum()):,} px','success')
 
     def _cancel_leaf_unfolding(self):
         """Cancel/reset the unfold preview."""
+        if getattr(self, '_unfold_layout_job', None) is not None:
+            self.root.after_cancel(self._unfold_layout_job); self._unfold_layout_job=None
         self._unfold_masks = []
         self._unfold_pending = None
+        self._unfold_manual = None; self._unfold_current_crease = None
+        self._unfold_draw_mode = False; self._unfold_points = []; self._unfold_line_cache = {}
+        self._unfold_allow_warning.set(False); self._unfold_quality.set('Select parts belonging to one folded leaf.')
+        self._unfold_orig_canvas.configure(cursor='')
         self._unfold_rotation_angle = 0
         self._unfold_offset = [0, 0]
 
@@ -7712,7 +7524,7 @@ class LeafSegmenterGUI:
 
         if unfolded_img is not None:
             # Use the stored transformed/combined image instead of original
-            crop = unfolded_img.copy()
+            crop = mask_exports.visual_rgb(self.sr.img_color,m)[y:y2,x:x2].copy()
         else:
             crop = self.sr.img_color[y:y2, x:x2, :].copy()
         msk  = mask_bool[y:y2, x:x2]

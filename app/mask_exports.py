@@ -16,7 +16,8 @@ from export_names import image_name, segment_name, unused_directory, label_colum
 from phenotype_measurements import mask_2d
 
 MODEL_COLUMNS = ['model_source', 'class_id', 'class_name', 'confidence', 'model_weights',
-                 'geometry_source', 'predicted_mask_png', 'segment_label', 'text_label_json']
+                 'geometry_source', 'predicted_mask_png', 'segment_label', 'text_label_json',
+                 'unfolded_image_png', 'unfolded_image_bbox', 'unfolding_json']
 MANIFEST_COLUMNS = ['file', 'segment_id', 'segment_idx', 'mask_idx', 'mask_png', 'mask_crop_png',
                     'crop_png', 'area_px2', 'bbox', 'crop_bbox', 'crop_padding_px'] + MODEL_COLUMNS
 
@@ -59,6 +60,20 @@ def bounds(mask, padding):
 
 def _image(array, path):
     Image.fromarray(array).save(path, format='PNG')
+
+
+def visual_rgb(rgb, record):
+    """Composite stored unfolded texture for display/export, not measurements."""
+    meta=record.get('meta') or {}; patch=meta.get('unfolded_image')
+    if patch is None: return rgb
+    bbox=meta.get('unfolded_bbox') or record['bbox']; x,y,w,h=map(int,bbox)
+    patch=np.asarray(patch)
+    if (patch.shape!=(h,w,3) or patch.dtype!=np.uint8 or x<0 or y<0 or
+            x+w>rgb.shape[1] or y+h>rgb.shape[0]):
+        raise ValueError('Unfolded texture must align to its stored original-canvas bbox; do not resize it.')
+    result=rgb.copy(); mask=mask_2d(record['segmentation'])[y:y+h,x:x+w]
+    result[y:y+h,x:x+w][mask]=patch[mask]
+    return result
 
 
 def write_records(sr, source, indices, directory, options=ExportOptions(), crop_dir=None):
@@ -108,7 +123,13 @@ def write_records(sr, source, indices, directory, options=ExportOptions(), crop_
             alpha = (np.clip(distance/options.feather, 0, 1)*255).astype(np.uint8)
         else:
             alpha = alpha*255
-        _image(np.dstack((rgb[y:y+h, x:x+w], alpha)), crop_path)
+        display=visual_rgb(rgb,record)
+        _image(np.dstack((display[y:y+h, x:x+w], alpha)), crop_path)
+        meta=record.get('meta') or {}; unfolded_path=''; unfolded_bbox=[]
+        if meta.get('unfolded_image') is not None:
+            unfolded_path=str(directory/f'{name}.unfolded.png')
+            unfolded_bbox=list(meta.get('unfolded_bbox') or bbox)
+            _image(meta['unfolded_image'],unfolded_path)
         predicted_path = ''
         if extension is not None:
             predicted_path = str(directory / f'{name}.predicted.png')
@@ -117,6 +138,8 @@ def write_records(sr, source, indices, directory, options=ExportOptions(), crop_
                          mask_png=str(full_path), mask_crop_png=str(mask_crop_path), crop_png=str(crop_path),
                          area_px2=int(binary.sum()), bbox=bbox, crop_bbox=crop_bbox,
                          crop_padding_px=options.padding, predicted_mask_png=predicted_path,
+                         unfolded_image_png=unfolded_path,unfolded_image_bbox=unfolded_bbox,
+                         unfolding_json=json.dumps(meta['unfolding'],allow_nan=False) if meta.get('unfolding') else '',
                          **identity(record), **label_columns(record)))
     return rows
 
@@ -142,8 +165,8 @@ def write_bundle(directory, rows, name, sr, source=''):
     masks = []
     for row in rows:
         item = {key: row.get(key) for key in ('segment_id', 'segment_idx', 'mask_idx', 'area_px2', 'bbox',
-                                              'crop_bbox', 'crop_padding_px')}
-        for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png'):
+                                              'crop_bbox', 'crop_padding_px', 'unfolded_image_bbox')}
+        for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png', 'unfolded_image_png'):
             item[key] = _relative(row[key], directory) if row.get(key) else ''
         item['meta'] = {key: row.get(column) for key, column in (
             ('source', 'model_source'), ('class_id', 'class_id'), ('class_name', 'class_name'),
@@ -151,6 +174,7 @@ def write_bundle(directory, rows, name, sr, source=''):
             if row.get(column) is not None and row.get(column) != ''}
         if row.get('text_label_json'):
             item['meta']['text_label'] = json.loads(row['text_label_json'])
+        if row.get('unfolding_json'): item['meta']['unfolding']=json.loads(row['unfolding_json'])
         masks.append(item)
     path = directory / f'{name}.mask_bundle.json'
     logical_source = getattr(sr, 'source_name', None) or source
@@ -170,7 +194,7 @@ def write_manifest(path, rows, directory):
         writer.writeheader()
         for row in rows:
             data = dict(row)
-            for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png'):
+            for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png', 'unfolded_image_png'):
                 data[key] = _relative(row[key], Path(directory).resolve()) if row.get(key) else ''
             writer.writerow(csv_row(data))
 
@@ -207,7 +231,7 @@ def write_package(root, source, sr, indices=None, options=ExportOptions(), folde
             seal(bundle, resume_proof)
         os.rename(staging, destination)
         for row in rows:
-            for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png'):
+            for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png', 'unfolded_image_png'):
                 if row.get(key):
                     row[key] = str(destination / Path(row[key]).relative_to(staging))
         return destination, destination/bundle.name, rows
@@ -228,7 +252,9 @@ def _write_annotation(directory, name, sr, indices, labels, scale, phenotype_row
         annotations = build_annotations(sr.img_color.shape, sr.masks, scale, indices=indices)
         annotations = [replace(item, lines=(item.lines[0], 'CSV measurement error; review QC.'))
                        if item.index in errors else item for item in annotations]
-        width, height = save_annotated(path, sr.img_color, annotations, labels, scale)
+        display=sr.img_color
+        for index in indices: display=visual_rgb(display,sr.masks[index])
+        width, height = save_annotated(path, display, annotations, labels, scale)
         info.update(annotated_png=path.name, annotation_width=width, annotation_height=height)
     except Exception as exc:
         if path.exists():

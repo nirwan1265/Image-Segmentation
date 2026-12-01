@@ -85,6 +85,8 @@ def verify(bundle, data, source_hash, inference_hash, export_hash):
         essential.add(record.get('mask_png'))
         if record.get('predicted_mask_png'):
             essential.add(record['predicted_mask_png'])
+        if record.get('unfolded_image_png'):
+            essential.add(record['unfolded_image_png'])
     valid = set()
     for name, info in inventory.items():
         try:
