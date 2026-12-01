@@ -1,6 +1,7 @@
 """Portable, consistent export names independent of a selected subset."""
 
 import hashlib
+import math
 from pathlib import Path
 import re
 import unicodedata
@@ -14,7 +15,52 @@ def image_name(source):
     return stem
 
 
-def segment_name(source, index):
+def text_label_payload(record):
+    value = (record.get('meta') or {}).get('text_label') if record else None
+    if not isinstance(value, dict) or value.get('confirmed') is not True or value.get('method') != 'reviewed_ocr':
+        return None
+    from text_label_geometry import clean_text, mask_hash
+    try:
+        clean_text(value.get('text'))
+        if value.get('mask_sha256') != mask_hash(record['segmentation']):
+            return None
+    except (ValueError, KeyError, TypeError):
+        return None
+    return value
+
+
+def record_label(record):
+    payload = text_label_payload(record)
+    return payload['text'].strip() if payload else ''
+
+
+def label_columns(record):
+    import json
+    payload = text_label_payload(record)
+    return dict(segment_label=payload['text'].strip() if payload else '',
+                text_label_json=json.dumps(payload, ensure_ascii=True, allow_nan=False) if payload else '')
+
+
+def csv_value(value):
+    if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+        if value.lstrip().startswith(('+', '-')):
+            try:
+                if math.isfinite(float(value)): return value
+            except ValueError: pass
+        return "'"+value
+    return value
+
+
+def csv_row(row):
+    return {key: csv_value(value) for key, value in row.items()}
+
+
+def segment_name(source, index, record=None):
+    label = record_label(record)
+    if label:
+        # The original list index prevents collisions between repeated labels.
+        safe = image_name(label.replace('/', '_').replace('\\', '_')+'.png')
+        return f'{safe}__{int(index)+1:04d}'
     return f'{image_name(source)}_{int(index)+1:04d}'
 
 

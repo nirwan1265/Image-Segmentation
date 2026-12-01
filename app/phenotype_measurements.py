@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from export_names import segment_name
+from export_names import segment_name, label_columns, csv_row
 
 VERSION = '2.0'
 GROUPS = ('area', 'length', 'width', 'shape', 'comp', 'color', 'hsv', 'veg', 'hsvvar')
@@ -267,7 +267,7 @@ def measure_record(rgb, record, index, filename='', flags=None, pixels_per_mm=No
     meta = record.get('meta') or {}
     row = dict(FileName=Path(filename).stem if filename else 'Image',
                source_image=str(filename), segment_idx=int(index),
-               Segment=segment_name(filename, index),
+               Segment=segment_name(filename, index, record), **label_columns(record),
                model_source=meta.get('source', ''), class_id=meta.get('class_id', ''),
                class_name=meta.get('class_name', ''), confidence=meta.get('confidence', ''),
                model_weights=meta.get('model', ''))
@@ -282,7 +282,7 @@ def write_rows(rows, path):
     with open(path, 'w', newline='', encoding='utf-8') as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(csv_row(row) for row in rows)
 
 
 def summarize_rows(rows, masks=None):

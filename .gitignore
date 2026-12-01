@@ -9,12 +9,14 @@
 /conda-env/
 /conda-envs/
 /plant-segmenter/
+/plant-segmenter-ocr/
 __pycache__/
 *.py[cod]
 
 # Local operating-system metadata and generated research exports.
 .DS_Store
 /Leaf_auricle_output/
+/ocr_test_results/
 
 # Model checkpoints are local assets, not application source.
 *.pt
@@ -25,6 +27,9 @@ __pycache__/
 *.onnx
 *.engine
 *.tflite
+*.pdparams
+*.pdiparams
+*.pdmodel
 
 # Current non-model files at or above the 25,000,000-byte commit limit.
 /Figures/All_figs.key

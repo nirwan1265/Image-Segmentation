@@ -1,0 +1,5 @@
+# Install only in the independent plant-segmenter-ocr environment.
+# The main application invokes this CPU worker as a subprocess.
+paddlepaddle>=3.3,<4
+paddleocr>=3.7,<4
+opencv-python>=4.7,<5

@@ -1,0 +1,12 @@
+# Independent optional OCR worker; do NOT install Paddle into the app environment.
+name: plant-segmenter-ocr
+channels:
+  - conda-forge
+  - nodefaults
+variables:
+  PYTHONNOUSERSITE: "1"
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -r requirements-ocr-worker.txt

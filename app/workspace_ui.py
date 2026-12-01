@@ -424,7 +424,9 @@ class WorkspaceShell:
         idx = selected[0]
         mask = masks[idx]
         x, y, w, h = map(int, mask.get('bbox', (0, 0, 0, 0)))
-        self.region_title.configure(text=f'Region {idx:03d}')
+        from export_names import record_label
+        name = record_label(mask)
+        self.region_title.configure(text=f'Region {idx:03d}' + (' | '+name if name else ''))
         self.region_details.configure(text=(
             f'Mask area     {int(mask.get("area", 0)):,} px\n'
             f'Bounds         {w:,} x {h:,} px\n'

@@ -1,5 +1,33 @@
 # Folder Segmentation and Paired Mask Export
 
+## Reviewed Text Names (2026-11-30)
+
+Optional **Setup > Text labels > Review text during Segment folder** now
+pauses before saving each new/unapproved image. Starting with **Image has
+text labels** checked also enables it for that run. The current masks appear
+on the editing canvas and PP-OCRv6 suggests text in its independent process.
+Correct/confirm the labels, inspect/apply nearby names, then **Save reviewed
+image & next**. Unmatched/ambiguous masks keep default names. **Use default
+names & next** explicitly saves without accepting any OCR suggestion.
+
+The pinned save/default/stop buttons stay visible while the reviewer scrolls.
+Use **Resume text review** in the progress window if it was hidden or you
+navigated away. No image is exported just because OCR finished or found no
+text. Text-only mask proposals can be removed, without modifying leaf pixels.
+
+Stop before review approval leaves that image pending; previous packages are
+kept. An approved save in progress finishes. Resume into the same output
+skips verified approved images without OCR or segmentation, and repairs
+derived files with their reviewed names. Compatible plain masks can gain
+review/names without new inference. Unsaved images may need inference again.
+Both text options off keeps normal automatic processing and Stop behavior.
+The bundle and completion proof bind review/name metadata to the saved
+result; per-image and combined phenotype CSVs contain the confirmed names.
+
+Details and verification: [text review implementation log](TEXT_LABEL_WORKFLOW.md#folder-review-follow-up---2026-11-30).
+No additional package installation, model/backend changes or commits were
+needed for this follow-up.
+
 ## Saved Checkpoints
 
 1. Audited Segment folder, selected/all exports, phenotype tables, portable

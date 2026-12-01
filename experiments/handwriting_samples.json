@@ -1,0 +1,161 @@
+{
+  "description": "Human-selected original-pixel label crops; scoring transcripts never enter model inputs. Blank paper is a negative control.",
+  "regions": [
+    {
+      "id": "A1_D1-1",
+      "image": "../example_image/A1_D1.png",
+      "box_xyxy": [
+        234,
+        149,
+        574,
+        531
+      ],
+      "rotate_ccw": 90,
+      "expected": "A1"
+    },
+    {
+      "id": "A1_D1-2",
+      "image": "../example_image/A1_D1.png",
+      "box_xyxy": [
+        234,
+        744,
+        595,
+        1211
+      ],
+      "rotate_ccw": 90,
+      "expected": "B1"
+    },
+    {
+      "id": "A1_D1-3",
+      "image": "../example_image/A1_D1.png",
+      "box_xyxy": [
+        255,
+        1381,
+        574,
+        1828
+      ],
+      "rotate_ccw": 90,
+      "expected": "C1"
+    },
+    {
+      "id": "A1_D1-4",
+      "image": "../example_image/A1_D1.png",
+      "box_xyxy": [
+        276,
+        1976,
+        659,
+        2422
+      ],
+      "rotate_ccw": 90,
+      "expected": "D1"
+    },
+    {
+      "id": "A6_D6-1",
+      "image": "../example_image/A6_D6.png",
+      "box_xyxy": [
+        170,
+        149,
+        574,
+        574
+      ],
+      "rotate_ccw": 90,
+      "expected": "A6"
+    },
+    {
+      "id": "A6_D6-2",
+      "image": "../example_image/A6_D6.png",
+      "box_xyxy": [
+        191,
+        892,
+        616,
+        1318
+      ],
+      "rotate_ccw": 90,
+      "expected": "B6"
+    },
+    {
+      "id": "A6_D6-3",
+      "image": "../example_image/A6_D6.png",
+      "box_xyxy": [
+        212,
+        1551,
+        595,
+        1976
+      ],
+      "rotate_ccw": 90,
+      "expected": "C6"
+    },
+    {
+      "id": "A6_D6-4",
+      "image": "../example_image/A6_D6.png",
+      "box_xyxy": [
+        212,
+        2104,
+        595,
+        2529
+      ],
+      "rotate_ccw": 90,
+      "expected": "D6"
+    },
+    {
+      "id": "E14_H14-1",
+      "image": "../example_image/E14_H14.png",
+      "box_xyxy": [
+        191,
+        191,
+        489,
+        574
+      ],
+      "rotate_ccw": 90,
+      "expected": "E14"
+    },
+    {
+      "id": "E14_H14-2",
+      "image": "../example_image/E14_H14.png",
+      "box_xyxy": [
+        191,
+        999,
+        489,
+        1424
+      ],
+      "rotate_ccw": 90,
+      "expected": "F14"
+    },
+    {
+      "id": "E14_H14-3",
+      "image": "../example_image/E14_H14.png",
+      "box_xyxy": [
+        191,
+        1764,
+        510,
+        2168
+      ],
+      "rotate_ccw": 90,
+      "expected": "G14"
+    },
+    {
+      "id": "E14_H14-4",
+      "image": "../example_image/E14_H14.png",
+      "box_xyxy": [
+        191,
+        2571,
+        510,
+        3018
+      ],
+      "rotate_ccw": 90,
+      "expected": "H14"
+    },
+    {
+      "id": "blank-paper-control",
+      "image": "../example_image/A1_D1.png",
+      "box_xyxy": [
+        1300,
+        180,
+        1700,
+        430
+      ],
+      "rotate_ccw": 0,
+      "expected": ""
+    }
+  ]
+}

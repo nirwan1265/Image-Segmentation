@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import phenotype_measurements as pm
 from workspace_ui import FlowRow
+from export_names import record_label
 
 LENGTH_COLOR = '#75d5b5'
 WIDTH_COLOR = '#84bfff'
@@ -55,7 +56,8 @@ def build_annotations(shape, records, pixels_per_mm=None, *, indices=None):
         unit = 'mm' if scale else 'px'
         factor = scale or 1.
         ambiguous = ' (ambiguous)' if 'orientation_ambiguous' in qc else ''
-        lines = (f'Region {index:03d}' + (' | ESTIMATED' if estimated else ''),
+        name = record_label(record)
+        lines = (f'Region {index:03d}' + (' | '+name if name else '') + (' | ESTIMATED' if estimated else ''),
                  f'PCA length: {geom["length_major_px"] / factor:.4g} {unit}',
                  f'PCA width: {geom["width_minor_px"] / factor:.4g} {unit}',
                  f'Area: {geom["area_px2"] / factor ** 2:.4g} {unit}^2',

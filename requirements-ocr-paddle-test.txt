@@ -1,0 +1,5 @@
+# Install into a NEW standalone venv, never the working app or base environment.
+# This test backend does not need PyTorch, Transformers, SAM2 or YOLO.
+paddlepaddle>=3.3,<4
+paddleocr>=3.7,<4
+opencv-python>=4.7,<5

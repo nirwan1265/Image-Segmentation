@@ -270,6 +270,8 @@ class YoloPanel:
         if path:
             self.app._batch_mask_cache[path] = result
         self.app.sr = result
+        if hasattr(self.app, 'text_labels'):
+            self.app.text_labels.segment_completed(result)
         self.app._picks.clear()
         self.app._rebuild_mask_list()
         self.app.show_image(self.app._overlay_all_masks_colored(rgb) if masks else rgb)

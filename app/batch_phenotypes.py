@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 import phenotype_measurements as pm
-from export_names import image_name, segment_name
+from export_names import image_name, segment_name, label_columns, csv_row
 
 COMBINED_NAME = 'phenotypes_combined.csv'
 BASE_COLUMNS = ['FileName', 'source_image', 'source_name', 'image_folder', 'segment_idx',
@@ -31,7 +31,7 @@ def measure_image(sr, filename, flags, scale=None):
                        confidence=meta.get('confidence', ''), model_weights=meta.get('model', ''),
                        qc_flags='measurement_error', measurement_error=str(exc))
         row.update(FileName=image_name(logical), source_name=Path(logical).name if logical else '',
-                   Segment=segment_name(logical, index))
+                   Segment=segment_name(logical, index, record), **label_columns(record))
         rows.append(row)
     return rows
 
@@ -49,7 +49,7 @@ def _write_atomic(path, columns, rows):
             writer = csv.DictWriter(stream, fieldnames=columns)
             writer.writeheader()
             for row in rows:
-                writer.writerow(row)
+                writer.writerow(csv_row(row))
                 count += 1
         os.replace(temporary, path)
     finally:

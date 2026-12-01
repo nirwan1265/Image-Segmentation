@@ -1,5 +1,6 @@
 """Image-folder export workflow shared by SAM2, custom, and YOLO inference."""
 
+import copy
 import json
 import hashlib
 import io
@@ -46,6 +47,11 @@ class FolderExports:
         if self.run is not None or self.app.yolo.busy:
             messagebox.showwarning('Folder segmentation', 'A folder/model operation is already running.', parent=self.app.root)
             return
+        panel = getattr(self.app, 'text_labels', None)
+        review_text = bool(panel and (panel.folder_enabled.get() or panel.enabled.get()))
+        if panel and panel._job is not None:
+            messagebox.showwarning('OCR busy', 'Finish or cancel the current OCR job before starting a folder run.', parent=self.app.root)
+            return
         if not self.app.batch_images and getattr(self.app, 'target_images_dir', None):
             self.app._maybe_use_dataset_images_for_batch(self.app.target_images_dir, allow_empty=True)
         if not self.app.batch_images:
@@ -69,7 +75,9 @@ class FolderExports:
         if not messagebox.askyesno('Segment / resume folder',
             'Save each image as it finishes. Verified compatible images are skipped.\n'
             'Changed sources or model settings are processed into new image folders; old files are kept.\n'
-            'Stop finishes and saves the current image before stopping. Continue?', parent=self.app.root):
+            + ('Text review is ON: approve each pending image before it is saved. '
+               'Stopping during review leaves that image pending.\n' if review_text else
+               'Stop finishes and saves the current image before stopping.\n') + 'Continue?', parent=self.app.root):
             return
         lock = None
         try:
@@ -84,7 +92,8 @@ class FolderExports:
                 annotation_labels=bool(self.app.measurement_overlay.labels.get()), runner=runner, lock=lock,
                 stop=threading.Event(), position=0, reused=0, repaired=0, segmented=0, processed=0,
                 checking=True, work_paths=[], checked=0,
-                status='preparing', candidates={}, allow_legacy=False)
+                status='preparing', candidates={}, allow_legacy=False, text_review=review_text,
+                awaiting_review=None)
             self.failed_cache = {}
             self._close_when_finished = False
             self._progress_window(len(paths))
@@ -111,6 +120,8 @@ class FolderExports:
         body = ttk.Frame(self.window, padding=20); body.pack(fill='both', expand=True)
         self.stop_button = ttk.Button(body, text='Stop after current image', command=self.request_stop)
         self.stop_button.pack(side='bottom', anchor='e', pady=(8, 0))
+        self.review_button = ttk.Button(body, text='Resume text review', command=self.resume_text_review, state='disabled')
+        self.review_button.pack(side='bottom', anchor='e', pady=(8, 0))
         ttk.Label(body, text='FOLDER SEGMENTATION', style='Heading.TLabel').pack(anchor='w')
         self.progress_text = tk.StringVar(value=f'0 / {total} images')
         self.phase = tk.StringVar(value='Checking model and saved results...')
@@ -118,11 +129,15 @@ class FolderExports:
         self.progress = ttk.Progressbar(body, mode='determinate', maximum=max(1, total))
         self.progress.pack(fill='x')
         ttk.Label(body, textvariable=self.phase, wraplength=590).pack(fill='x', pady=8)
-        ttk.Label(body, text='Stop completes the current image. Restart into this same output folder to resume.',
+        ttk.Label(body, text=('Text review: approve before saving. Stop leaves an unapproved image pending. '
+            if self.run.get('text_review') else 'Stop completes the current image. ')+
+            'Restart into this same output folder to resume.',
                   style='Muted.TLabel', wraplength=590).pack(fill='x', pady=4)
         self.preview = FolderPreview(body, self.app.colors)
         self.preview.pack(fill='both', expand=True, pady=(10, 0))
         self.window.protocol('WM_DELETE_WINDOW', self.request_stop)
+        # Lay out/map Stop before any worker can report that inference has begun.
+        self.window.update_idletasks()
         self.window.grab_set()
 
     def request_stop(self):
@@ -131,12 +146,23 @@ class FolderExports:
                 self.window.destroy()
             return
         self.run['stop'].set()
+        if self.run.get('awaiting_review') is not None:
+            self.run['awaiting_review'] = None
+            self.app.text_labels.cancel_job()
+            self.app.text_labels.end_folder_review()
+            self.review_button.configure(state='disabled')
+            self.phase.set('Stopping: unapproved image stays pending; completed results are kept.')
+            self.stop_button.configure(text='Stopping...', state='disabled')
+            self._next_image()
+            return
         self.phase.set('Stopping safely: finishing and saving the current image...')
         self.stop_button.configure(text='Stopping...', state='disabled')
 
     def _close_root(self):
         if self.run is not None:
-            if messagebox.askyesno('Stop and close?', 'Finish saving the current image, stop, and then close?', parent=self.app.root):
+            question = ('Stop the folder and close? Saved results are kept; an unapproved image remains pending.'
+                        if self.run.get('text_review') else 'Finish saving the current image, stop, and then close?')
+            if messagebox.askyesno('Stop and close?', question, parent=self.app.root):
                 self._close_when_finished = True
                 self.request_stop()
         else:
@@ -193,7 +219,7 @@ class FolderExports:
         runner = run['runner']
         model = runner.model_fingerprint(self.identities)
         config = {k: v for k, v in run['settings'].items() if not k.startswith(('ph_', 'save_'))
-                  and k not in ('yolo', '_description', '_version', 'halo_erode', 'halo_feather', 'close_iters')
+                  and k not in ('yolo', 'text_labels', '_description', '_version', 'halo_erode', 'halo_feather', 'close_iters')
                   and (runner.mode == 'sam2' or not k.startswith('sam_'))}
         config['rotation_angle'] = runner.angle
         if runner.mode == 'tip':
@@ -212,7 +238,8 @@ class FolderExports:
             ('gui_app.py', 'batch_inference.py', 'image_processing.py', 'mask_utils.py',
              'tip_segmenter_model.py', 'yolo_segmentation.py')}
         export_code = {name: resume.digest_file(base/name) for name in
-            ('mask_exports.py', 'batch_phenotypes.py', 'phenotype_measurements.py', 'measurement_overlay.py')}
+            ('mask_exports.py', 'batch_phenotypes.py', 'phenotype_measurements.py', 'measurement_overlay.py',
+             'export_names.py', 'text_label_geometry.py')}
         return dict(inference_hash=resume.digest(dict(schema=resume.SCHEMA, model=model, config=config, code=inference_code)),
                     export_code=export_code, candidates=resume.candidates(run['root']))
 
@@ -283,7 +310,7 @@ class FolderExports:
 
     def _process_with_preview(self, run, path, check_only=False):
         result = self._process_image(run, path, check_only)
-        if result['action'] != 'pending':
+        if result['action'] not in ('pending', 'review'):
             # Use only the published report; thumbnail I/O never blocks Tk.
             try:
                 result['preview'] = load_report(run['root'], result['item'])
@@ -291,9 +318,52 @@ class FolderExports:
                 result['preview'] = ReportPreview(error=str(exc))
         return result
 
+    def resume_text_review(self):
+        run = self.run
+        pending = run.get('awaiting_review') if run else None
+        if pending is None: return
+        path, sr = pending['path'], pending['sr']
+        self.window.grab_release()
+        self.review_button.configure(state='normal')
+        self.stop_button.configure(text='Stop; leave review pending')
+        self.phase.set('Waiting for text approval: '+Path(path).name+' (not saved yet)')
+        self.app.img_path = path
+        self.app.img_orig = self.app.img = sr.img_color
+        self.app.img_preview = None
+        self.app.sr = sr
+        self.app._picks.clear(); self.app._undo_stack.clear()
+        if path in self.app.batch_images:
+            self.app.batch_idx = self.app.batch_images.index(path)
+            self.app._update_batch_status()
+        self.app.workspace.pages.select(self.app.workspace.segment_page)
+        self.app._rebuild_mask_list()
+        self.app.show_image(self.app._overlay_all_masks_colored(sr.img_color) if sr.masks else sr.img_color)
+        self.app.text_labels.begin_folder_review(
+            lambda result: self._review_approved(run, pending, result), self.request_stop)
+
+    def _review_approved(self, run, pending, sr):
+        if self.run is not run or run.get('awaiting_review') is not pending or run['stop'].is_set(): return
+        path = pending['path']
+        if sr is not pending['sr']: raise ValueError('The approved masks are not the pending folder image.')
+        run['awaiting_review'] = None
+        self.app.text_labels.end_folder_review()
+        self.review_button.configure(state='disabled')
+        self.stop_button.configure(text='Stop after current save')
+        self.window.grab_set()
+        self.phase.set('Saving reviewed image: '+Path(path).name)
+        def save():
+            self._unchanged(path, pending['proof']['source_sha256'])
+            result = dict(action=pending['completion_action'], sr=sr,
+                item=self._export_image(run, path, sr, pending['proof']))
+            try: result['preview'] = load_report(run['root'], result['item'])
+            except Exception as exc: result['preview'] = ReportPreview(error=str(exc))
+            return result
+        self._submit(save, lambda result, error: self._image_done(path, result, error))
+
     def _export_hash(self, run, path):
         return resume.digest(dict(options=asdict(run['options']), flags=run['phenotype_flags'],
             scale=run['phenotype_scales'][path], labels=run['annotation_labels'],
+            reviewed_text=bool(run.get('text_review')),
             source_name=run['sources'].get(path) or Path(path).name, code=run['export_code']))
 
     def _load_saved(self, run, bundle, data):
@@ -308,7 +378,28 @@ class FolderExports:
             masks.append(dict(segmentation=binary, bbox=bbox, area=area,
                 meta={**(item.get('meta') or {}), **frozen._restore_geometry_metadata(item, directory, binary.shape)}))
         from gui_app import SegResult
-        return SegResult(masks, rgb, run['runner'].preview(rgb), bool(data.get('rotate_applied')), data.get('source_name'))
+        return SegResult(masks, rgb, run['runner'].preview(rgb), bool(data.get('rotate_applied')), data.get('source_name'),
+                         copy.deepcopy(data.get('text_review')))
+
+    @staticmethod
+    def _review_hash(review, labels):
+        return resume.digest(dict(review=review, labels=labels))
+
+    @classmethod
+    def _review_verified(cls, data):
+        review = data.get('text_review')
+        if (not isinstance(review, dict) or review.get('reviewed') is not True
+                or review.get('folder_approval') not in ('reviewed', 'defaults_confirmed')
+                or not isinstance(review.get('labels'), list)
+                or not all(isinstance(label, dict) and label.get('reviewed') is True for label in review['labels'])):
+            return False
+        labels = [(item.get('meta') or {}).get('text_label') for item in data.get('masks', [])]
+        return (data.get('resume') or {}).get('text_review_hash') == cls._review_hash(review, labels)
+
+    def _publish_or_review(self, run, path, sr, proof, action, reviewed=False):
+        if run.get('text_review') and not reviewed:
+            return dict(action='review', completion_action=action, sr=sr, proof=proof)
+        return dict(action=action, item=self._export_image(run, path, sr, proof), sr=sr)
 
     def _process_image(self, run, path, check_only=False):
         from gui_app import SegResult
@@ -321,17 +412,18 @@ class FolderExports:
         repair = None
         for bundle, data in reversed(matching):
             action = resume.verify(bundle, data, source_hash, run['inference_hash'], export_hash)
-            if action == 'reused':
+            approved = not run.get('text_review') or self._review_verified(data)
+            if action == 'reused' and approved:
                 self._unchanged(path, source_hash)
                 return dict(action='reused', item=self._entry(run, path, bundle, data), sr=None)
-            if action == 'repaired' and repair is None:
+            if action in ('repaired', 'reused') and repair is None:
                 repair = (bundle, data)
         if check_only:
             return dict(action='pending')
         if repair is not None:
             sr = self._load_saved(run, *repair)
             self._unchanged(path, source_hash)
-            return dict(action='repaired', item=self._export_image(run, path, sr, proof), sr=sr)
+            return self._publish_or_review(run, path, sr, proof, 'repaired', self._review_verified(repair[1]))
         rgb = ensure_uint8_rgb(Image.open(io.BytesIO(raw)))
         del raw
         if abs(run['runner'].angle) > 1e-6:
@@ -344,13 +436,13 @@ class FolderExports:
                         if np.array_equal(sr.img_color, rgb):
                             self._unchanged(path, source_hash)
                             proof['adopted_legacy'] = True
-                            return dict(action='repaired', item=self._export_image(run, path, sr, proof), sr=sr)
+                            return self._publish_or_review(run, path, sr, proof, 'repaired')
                     except (OSError, ValueError, KeyError, TypeError):
                         pass
         masks, preview, original = run['runner'].predict(rgb)
         self._unchanged(path, source_hash)
         sr = SegResult(masks, original, preview, bool(abs(run['runner'].angle)>1e-6), run['sources'].get(path))
-        return dict(action='segmented', item=self._export_image(run, path, sr, proof), sr=sr)
+        return self._publish_or_review(run, path, sr, proof, 'segmented')
 
     @staticmethod
     def _unchanged(path, source_hash):
@@ -372,6 +464,10 @@ class FolderExports:
         if not getattr(sr, 'source_name', None):
             sr.source_name = run['sources'].get(path)
         rows = bp.measure_image(sr, path, run['phenotype_flags'], run['phenotype_scales'][path])
+        if proof is not None and run.get('text_review'):
+            from export_names import text_label_payload
+            proof = dict(proof, text_review_hash=self._review_hash(sr.text_review,
+                [text_label_payload(record) for record in sr.masks]))
         directory, bundle, _ = write_package(run['root'], path, sr, options=run['options'],
             folder_name=run['names'][path], phenotype_rows=rows, annotation_labels=run['annotation_labels'],
             annotation_scale=run['phenotype_scales'][path], resume_proof=proof)
@@ -379,6 +475,13 @@ class FolderExports:
 
     def _image_done(self, path, result, error):
         run = self.run
+        if not error and result['action'] == 'review':
+            if run['stop'].is_set():
+                self._next_image()
+            else:
+                run['awaiting_review'] = dict(result, path=path)
+                self.resume_text_review()
+            return
         if error:
             self.record_failure(path, error)
             run['processed'] += 1
@@ -430,6 +533,10 @@ class FolderExports:
 
     def _finished_worker(self, _result, error):
         run, self.run = self.run, None
+        if run.get('text_review'):
+            self.app.text_labels.cancel_job()
+            self.app.text_labels.end_folder_review()
+        self.review_button.configure(state='disabled')
         error = error or run.get('internal_error')
         try:
             run['lock'].release()

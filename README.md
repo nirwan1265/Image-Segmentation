@@ -11,6 +11,7 @@ This project provides a desktop GUI app for:
 - Saving selected masks, batch outputs, and converted formats
 - Interactive leaf shape completion and mask-only completion model training
 - Automatic mask-based phenotype tables, color/shape traits, scale calibration, and CSV export
+- Optional PP-OCRv6 text review and distance-limited naming of nearby segments
 
 ## Main App
 
@@ -89,6 +90,14 @@ when those are unavailable.
 3. Confirm the run. Each successful image is saved automatically as it finishes; a separate **Batch results** save is no longer required.
 4. Watch the progress window for image counts and a **live preview of each completed image** with mask outlines and measurement overlays. **Stop after current image** finishes and saves that image, then stops safely.
 5. To continue later, open the original input folder, load the same model/settings, click **Segment folder**, and choose the **same output root**. Verified finished images are skipped automatically, including images with zero detected regions.
+
+**Images with writing:** enable **Setup > Text labels > Review text during
+Segment folder** before starting. The run pauses on each pending image so you
+can correct its text and approve nearby names before that image is saved.
+Use **Save reviewed image & next**, or explicitly **Use default names & next**
+for images without usable labels. Unmatched/ambiguous masks keep their default
+names. In this mode, stopping before approval leaves that image pending, not
+silently saved with unreviewed names. [Full folder text-review workflow](#text-review-during-segment-folder).
 
 Folder inference runs in a background worker for SAM2, Custom, and YOLO, so the
 progress window remains responsive. Stop is cooperative: it does not kill an
@@ -1057,6 +1066,182 @@ The Masks panel toolbar includes editing tools:
 5. **Delete points**: Shift+click OR toggle "➖ Delete Point" button then click
 6. Click **Smooth** to smooth the contour
 7. Click **Apply** to save or **Cancel** to discard
+
+## Reviewed Text Labels (PP-OCRv6)
+
+Images with specimen names can now use **Setup > Text labels (optional) >
+Image has text labels**. This checkbox is **off by default, per image**.
+When it is off, SAM2, YOLO and U-Net segmentation run normally, without
+starting OCR or downloading OCR models. Text recognition does not require
+segmenting the writing into a leaf/phenotype mask.
+
+### Separate OCR Installation
+
+PaddleOCR runs in an independent CPU subprocess, **not** in the working
+SAM2/YOLO Python environment. From the repository root, create this optional
+environment once:
+
+```bash
+conda env create -f environment-ocr.yml
+conda activate plant-segmenter
+python app/plant_segmenter.py
+```
+
+Keep launching the app from `plant-segmenter`, not `plant-segmenter-ocr`.
+The review window looks for the sibling OCR environment's Python
+automatically. If Conda environments are stored elsewhere, use **OCR Python >
+Browse** and select the executable in that separate environment. For example,
+on this Mac it is `/opt/anaconda3/envs/plant-segmenter-ocr/bin/python`.
+To find it on another machine:
+
+```bash
+conda run -n plant-segmenter-ocr python -c "import sys; print(sys.executable)"
+```
+
+In the review window, click **Download OCR models** once and explicitly
+approve the download. This prepares the official `PP-OCRv6_medium_det`,
+`PP-OCRv6_medium_rec` and `PP-LCNet_x1_0_textline_ori` models under
+`~/.cache/plant-segmenter/ocr/paddlex/official_models/`. Then click
+**Detect + read text**. Recognition uses cached local models; no image is
+uploaded to a recognition service. Missing models produce a setup message
+rather than silently downloading during detection. **Cancel OCR** terminates
+only the OCR worker and keeps the previous review.
+
+### Review, Then Segment
+
+1. Open an image and enable **Image has text labels**. The text review window opens.
+2. Click **Detect + read text**, select each candidate and edit its spelling. Click **Use corrected name** to accept it. No confidence score approves text automatically.
+3. Use **Exclude text only** for writing that should not name a segment, or **Ignore false detection** for things that are not writing. **Ignore all remaining unreviewed detections** explicitly dismisses the rest.
+4. If a name is split into pieces, select its rows and **Merge selected text pieces**, then correct/accept the merged name. For missed writing, **Draw missed label** lets you draw a box on the main canvas and type the name.
+5. Click **Confirm text list**, then **Segment with reviewed labels**. Or use **Reapply nearest names** after correcting existing masks. Unreviewed text blocks this image's Segment action until reviewed or the checkbox is turned off.
+
+Only a nearby, unambiguous, **mutual nearest** text/mask pair receives the
+corrected name. Distance is measured between the text box and actual mask
+pixels, not just bounding-box centers, and works with writing above, below
+or beside a segment. Defaults: maximum gap **10% of the image diagonal**;
+ambiguity margin **1.5%**. The review table reports unmatched/ambiguous cases.
+Far-away masks, competing labels and ties **keep their normal default names**;
+a label is never forced onto the second-nearest mask. Select one text row and
+one mask in Regions, then **Confirm selected text / mask pair** to explicitly
+resolve a nearby ambiguity. This still respects the distance limit and will
+not name a mask that overlaps the writing.
+
+Confirmed name/exclusion boxes remove **text-only mask proposals** when
+segmentation finishes (at least 60% of a proposal inside reviewed text boxes).
+They do not punch holes in genuine leaf masks or change the source image.
+Ignored detections are not excluded. Writing touching/overlapping a leaf,
+large inaccurate text boxes, and nested/duplicate SAM proposals still need
+mask review. This is conservative post-processing, not a guarantee that a
+segmentation backend can never propose writing or background.
+
+### Names, Saving And Limits
+
+- Regions, the selected-mask inspector and measurement cards show confirmed names. Only the matched mask is renamed; unmatched exports retain `<image>_0001`-style names.
+- Named masks/crops use a safe label plus original index, such as `A1__0003.mask.png`; the index prevents collisions between duplicate/sanitized labels. Both full-canvas and padded-crop masks are still saved.
+- Mask/phenotype CSVs include `segment_label` and `text_label_json`. The latter retains the original OCR reading, corrected text, text polygon, score, matching method/distance, and image/mask hashes. Formula-like CSV text is escaped for spreadsheet safety; JSON preserves the raw corrected label.
+- Mask bundles restore names and a matching image's text review. **Save review / Load review** also saves a separate JSON review without requiring masks; loaded reviews must be confirmed again.
+- Changing image pixels, cropping or rotating invalidates that image's review. Editing a mask's geometry invalidates its assigned name until names are reapplied. **Clear assigned names** removes names without deleting masks or text boxes.
+- Segment folder now supports **reviewing each image before saving**; see the workflow below. It never accepts OCR suggestions unattended. With both text checkboxes off, folder segmentation stays automatic as before.
+
+### Text Review During Segment Folder
+
+1. **Open folder**, choose/load SAM2, Custom/U-Net or YOLO, and enable **Setup > Text labels > Review text during Segment folder**. Starting with **Image has text labels** already checked also enables review for that run.
+2. Click **Export > Segment folder** and choose the output root. The run checks saved results first, then segments the next pending image. Its masks appear on the main canvas, and the text review window opens. For a new image without saved suggestions, the independent OCR worker starts automatically using already cached models.
+3. Correct each candidate and click **Use corrected name**, or explicitly exclude/ignore it. Draw missed boxes or merge split pieces as usual. No score is accepted automatically, and a failed/empty OCR result does not advance the folder run.
+4. Click **Confirm text list**, then **Apply reviewed names** to inspect nearby matches. Resolve ambiguity by selecting one text row and one nearby mask and confirming the pair. Text-only proposals are filtered without cutting genuine leaf masks.
+5. Click the pinned **Save reviewed image & next** button. It also applies names if you have not done so yet. Only that approved image is saved: both mask representations, RGBA crops, phenotype CSV, annotated image, names and review provenance. The progress window receives its saved preview, and the next image awaits your review.
+6. If an image has no text, or you prefer not to use its OCR suggestions, click **Use default names & next** and confirm. This explicitly saves with default segment names; no text suggestion becomes a name.
+
+**Resume text review** in the progress window brings the pending image back if
+you close/hide the reviewer or navigate elsewhere. Saving is rejected if the
+canvas has moved to a different image or result. The reviewer supports drawing
+on the main canvas; its pinned approval buttons remain accessible while the
+review content scrolls. A separate single-image Segment action is blocked
+during an active folder run, rather than overwriting its pending masks.
+
+**Stop/resume:** while reviewing or before approval, Stop leaves the current
+image pending and preserves previously saved packages. If an approved image
+is already being saved, that save finishes. Restart with the same inputs,
+model/settings and output root: verified approved results are skipped, without
+another OCR review or segmentation. Missing derived CSV/report files are
+repaired from verified masks and reviewed names. Compatible older/plain masks
+can enter text review without repeating inference. Unsaved pending images may
+need inference again on restart. Existing files are kept; new exports use
+non-colliding image folders.
+
+Corrected labels appear in each image's CSV and the final combined CSV. Saved
+bundles record explicit folder approval and a review/name fingerprint; changed
+review metadata requires review again instead of silently reusing a name.
+Changing the OCR interpreter/cache does not itself force new segmentation.
+This is an interactive desktop workflow, not unattended OCR or headless batch
+processing. To revise a completed image's approved labels, load its bundle and
+review/re-export it; a normal compatible resume intentionally skips it.
+
+**Handwriting still needs human review.** The earlier 9/12 PP-OCRv6 result
+was recognition of manually cropped/rotated labels, not whole-image naming
+accuracy. Full-image detection can split a name, miss it, or produce different
+readings. For example, the real `A1_D1.png` integration check detected five
+pieces for four names, requiring corrections and merging `D` + `1`.
+Do not infer reliable specimen identity from a high OCR score.
+
+Implementation, verification and change bookkeeping:
+[Reviewed text label workflow](docs/TEXT_LABEL_WORKFLOW.md).
+
+## Handwriting OCR Pilot (Historical Experiments)
+
+Before automatically naming nearby leaf segments, a **separate recognition-only
+test** is available in `experiments/handwriting_ocr.py`. It compares local
+Microsoft TrOCR, EasyOCR and (on macOS) Apple Vision on explicitly selected
+text crops, with side-by-side HTML review, raw JSON predictions and CSV export.
+It does **not** yet locate text throughout an image, match labels to masks,
+rename segments or add an OCR button to the app. The separate reviewed app
+workflow above now adds those capabilities; this section records the original
+recognizer comparisons and how to reproduce them.
+
+The first real test used 12 handwritten specimen IDs from three repository
+images, plus a blank-paper control. On the manually cropped/rotated inputs,
+TrOCR and EasyOCR each matched **1/12** IDs exactly; Apple Vision matched
+**4/12**. Tighter cropping did not make any recognizer sufficiently reliable.
+TrOCR also invented text on the blank control. These small, specific tests are
+not a general OCR ranking: **automatic naming should not be enabled on these
+results**. Neither filenames nor expected labels were passed to the models.
+
+**Newer-model follow-up:** on the exact same crop pixels, **PP-OCRv6 medium
+matched 9/12 IDs from the original crops**, versus Apple Vision's 4/12, and
+returned no text on the blank-paper control. PP-OCRv5 server reached 6/12
+original / 8/12 tighter crops. This is promising for **reviewed suggestions**,
+not unattended sample naming: PP-OCRv6 still misread A6, B6 and C6, sometimes
+with high scores. The app therefore requires reviewed corrections rather
+than automatic acceptance. See the
+[modern OCR comparison](docs/HANDWRITING_OCR_FOLLOWUP.md) for all four newer
+models, separate test environments, reproducible commands and limitations.
+
+Keep these experimental dependencies out of the working app environment.
+From the project root on macOS/Linux, make an isolated test venv that reuses
+the app's existing Torch/Torchvision stack:
+
+```bash
+conda activate plant-segmenter
+python -m venv --system-site-packages .venv-ocr-test
+source .venv-ocr-test/bin/activate
+python -m pip install -r requirements-ocr-test.txt
+python experiments/handwriting_ocr.py \
+  --output ocr_test_results/my-first-test \
+  --models trocr easyocr apple --variants raw tight --download-models
+```
+
+Omit `apple` on non-macOS systems. The explicit download flag permits initial
+model downloads (TrOCR's safetensors checkpoint is about 1.33 GB); images are
+processed locally, not uploaded to a recognition service. Later runs can omit
+the flag and reuse `~/.cache/plant-segmenter/ocr`. Use a new output directory
+for every run. Reports and experiment venvs are ignored in Git. `deactivate`
+exits the test venv; no new OCR dependencies need to be installed into `base`
+or the permanent app environment.
+
+Open the generated `review.html` to inspect the handwriting next to each raw
+prediction. See [the OCR test notes](docs/HANDWRITING_OCR_TEST.md) for the crop
+manifest format, actual results, limitations and test coverage. These pilot
+environments are not required for the reviewed PP-OCRv6 app workflow above.
 
 ## Training And Shape Workspaces
 

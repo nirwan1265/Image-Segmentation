@@ -1,0 +1,3 @@
+# Separate from TrOCR's Transformers <5 test environment; reuse the app Torch pair.
+# Do not install this file into the working SAM2/YOLO environment.
+transformers>=5,<6

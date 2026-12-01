@@ -12,11 +12,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from export_names import image_name, segment_name, unused_directory
+from export_names import image_name, segment_name, unused_directory, label_columns, csv_row
 from phenotype_measurements import mask_2d
 
 MODEL_COLUMNS = ['model_source', 'class_id', 'class_name', 'confidence', 'model_weights',
-                 'geometry_source', 'predicted_mask_png']
+                 'geometry_source', 'predicted_mask_png', 'segment_label', 'text_label_json']
 MANIFEST_COLUMNS = ['file', 'segment_id', 'segment_idx', 'mask_idx', 'mask_png', 'mask_crop_png',
                     'crop_png', 'area_px2', 'bbox', 'crop_bbox', 'crop_padding_px'] + MODEL_COLUMNS
 
@@ -89,7 +89,7 @@ def write_records(sr, source, indices, directory, options=ExportOptions(), crop_
     source = getattr(sr, 'source_name', None) or source
     rows = []
     for index, record, binary, bbox, crop_bbox, extension in prepared:
-        name = segment_name(source, index)
+        name = segment_name(source, index, record)
         full_path = directory / f'{name}.mask.png'
         mask_crop_path = directory / f'{name}.mask.crop.png'
         crop_path = crop_dir / f'{name}.crop.png'
@@ -116,7 +116,8 @@ def write_records(sr, source, indices, directory, options=ExportOptions(), crop_
         rows.append(dict(file=image_name(source), segment_id=name, segment_idx=index, mask_idx=index+1,
                          mask_png=str(full_path), mask_crop_png=str(mask_crop_path), crop_png=str(crop_path),
                          area_px2=int(binary.sum()), bbox=bbox, crop_bbox=crop_bbox,
-                         crop_padding_px=options.padding, predicted_mask_png=predicted_path, **identity(record)))
+                         crop_padding_px=options.padding, predicted_mask_png=predicted_path,
+                         **identity(record), **label_columns(record)))
     return rows
 
 
@@ -148,6 +149,8 @@ def write_bundle(directory, rows, name, sr, source=''):
             ('source', 'model_source'), ('class_id', 'class_id'), ('class_name', 'class_name'),
             ('confidence', 'confidence'), ('model', 'model_weights'), ('geometry_source', 'geometry_source'))
             if row.get(column) is not None and row.get(column) != ''}
+        if row.get('text_label_json'):
+            item['meta']['text_label'] = json.loads(row['text_label_json'])
         masks.append(item)
     path = directory / f'{name}.mask_bundle.json'
     logical_source = getattr(sr, 'source_name', None) or source
@@ -155,6 +158,8 @@ def write_bundle(directory, rows, name, sr, source=''):
                 image_png=image_path.name, segmented_png=segmented.name if segmented else '',
                 rotate_applied=bool(sr.rotate_applied), image_width=sr.img_color.shape[1],
                 image_height=sr.img_color.shape[0], masks=masks)
+    if getattr(sr, 'text_review', None) is not None:
+        data['text_review'] = sr.text_review
     path.write_text(json.dumps(data, indent=2, allow_nan=False), encoding='utf-8')
     return path
 
@@ -167,7 +172,7 @@ def write_manifest(path, rows, directory):
             data = dict(row)
             for key in ('mask_png', 'mask_crop_png', 'crop_png', 'predicted_mask_png'):
                 data[key] = _relative(row[key], Path(directory).resolve()) if row.get(key) else ''
-            writer.writerow(data)
+            writer.writerow(csv_row(data))
 
 
 def write_package(root, source, sr, indices=None, options=ExportOptions(), folder_name=None, phenotype_rows=None,

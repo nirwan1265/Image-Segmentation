@@ -22,6 +22,62 @@ Use **Focus canvas** to temporarily hide the docks. Advanced adjustment and
 inference sections expand on demand; hiding them does not disable their
 values. Mask selections persist when switching to completion/unfolding.
 
+### Optional Reviewed Text Names
+
+Setup now includes **Text labels (optional)**, off by default per image. With
+**Image has text labels** checked, review PP-OCRv6 suggestions first, correct
+each name (or explicitly exclude/ignore it), confirm the list, then Segment.
+Only an unambiguous nearby mask gets that name; all others keep default
+names. Writing itself does not need to be segmented. Text-only proposals are
+removed after segmentation, without cutting pixels out of real leaf masks.
+
+The reviewer supports editable crop previews, drawing missed labels, merging
+split OCR pieces, saved review JSON, distance/ambiguity controls, and explicit
+confirmation of a selected nearby text/mask pair. Labels appear in Regions,
+the inspector, measurement cards, mask/crop filenames and phenotype CSVs.
+Names and review provenance round-trip through mask bundles. Changes to mask
+geometry invalidate names until reapplied; changing image pixels requires a
+matching review.
+
+**Folder review:** enable **Review text during Segment folder** in Setup (or
+start with **Image has text labels** checked), then use **Export > Segment
+folder**. Each pending image is segmented and displayed, OCR suggests labels,
+and the run waits for your review before naming/saving it. Correct/confirm the
+text, apply nearby names or explicitly pair an ambiguous nearby mask, then use
+the pinned **Save reviewed image & next** button. **Use default names & next**
+requires confirmation and accepts no OCR names. Unmatched masks stay default.
+The progress window's **Resume text review** restores the pending image.
+
+Stop during review leaves that unapproved image pending; all earlier saved
+images remain intact. An approved save already underway finishes. Resume into
+the same output skips verified approved images without OCR or inference;
+damaged derived reports are repaired with their reviewed names. Compatible
+plain/older masks can be reviewed without new segmentation. Unapproved pending
+images may need inference again. Per-image/combined CSVs, bundles and annotated
+images carry confirmed names. Both text checkboxes off preserves the normal
+automatic folder workflow. No unattended OCR acceptance is added.
+
+Create the independent optional runtime once from the project root:
+
+```bash
+conda env create -f environment-ocr.yml
+conda activate plant-segmenter
+python app/plant_segmenter.py
+```
+
+In the review window, **Download OCR models**, then **Detect + read text**.
+Paddle runs only in that separate CPU subprocess; no Paddle dependency was
+added to the SAM2/YOLO environment. If necessary, browse to the independent
+environment's Python. Recognition is local and never approves a reading just
+because its confidence is high. Details and limitations:
+[root guide](../README.md#reviewed-text-labels-pp-ocrv6) and
+[implementation/testing log](../docs/TEXT_LABEL_WORKFLOW.md).
+
+New modules: `text_labels.py` (native review/controller),
+`text_label_geometry.py` (conservative matching and exclusion), and
+`text_ocr_worker.py` (isolated PaddleOCR worker). Export naming/measurement
+helpers propagate labels without modifying SAM2 or YOLO model internals.
+
 The redesign uses Tkinter/ttk and the existing callbacks, not an embedded
 browser. See [the root README](../README.md#phenotyping-workspace) for setup,
 the dated change log, and checks; see [the handoff log](../docs/UI_REDESIGN.md)
@@ -215,7 +271,7 @@ and the staged work log. No new runtime package is required for this feature.
 ## Segment on Hazel, view on your laptop
 
 1. In an interactive desktop session: **Open folder**, select/load a model, then **Export > Segment folder**. Choose an output root and confirm. Results save automatically, one folder per image.
-   The progress window shows completed/reused/repaired/failed counts. **Stop after current image** saves the active image before stopping. Restart using the original input folder, the same loaded model/settings, and the **same output root** to skip verified completed images. SAM2, Custom, and YOLO folder inference all run off the Tk thread.
+   The progress window shows completed/reused/repaired/failed counts. **Stop after current image** saves the active image before stopping in normal mode. With optional text review enabled, an unapproved image stays pending; an approved save finishes. Restart using the original input folder, the same loaded model/settings, and the **same output root** to skip verified completed images. SAM2, Custom, and YOLO folder inference all run off the Tk thread.
    A live preview displays every completed image's saved annotated report:
    gold mask outlines, green/blue length/width axes, and length/width/area/
    orientation labels when Labels was enabled at run start. It includes reused

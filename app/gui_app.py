@@ -81,6 +81,7 @@ from scale_tool import ScaleTool
 from measurement_overlay import MeasurementOverlay
 from roi_tools import NativeROITools
 from folder_exports import FolderExports
+from text_labels import TextLabels
 import mask_exports
 from export_names import segment_name, image_name
 import phenotype_measurements as phenotype_metrics
@@ -126,6 +127,7 @@ class SegResult:
     img_seg: np.ndarray
     rotate_applied: bool
     source_name: str | None = None
+    text_review: dict | None = None
 
 
 MODEL_EXPORT_COLUMNS = ["model_source", "class_id", "class_name", "confidence", "model_weights",
@@ -395,6 +397,7 @@ class LeafSegmenterGUI:
         self.measurement_overlay = MeasurementOverlay(self)
         self.roi_tools = NativeROITools(self)
         self.folder_exports = FolderExports(self)
+        self.text_labels = TextLabels(self)
 
         # click-to-pick editing state
         self._edit_mode = tk.StringVar(value="none")  # 'none' | 'deselect' | 'select'
@@ -1310,6 +1313,10 @@ class LeafSegmenterGUI:
             except Exception:
                 pass
 
+        if hasattr(self, 'text_labels') and self.text_labels.mode:
+            self.text_labels.bind_canvas()
+            return
+
         if hasattr(self, 'roi_tools') and self.roi_tools.mode != 'none':
             self.roi_tools.bind_canvas()
             return
@@ -1754,6 +1761,7 @@ class LeafSegmenterGUI:
 
         settings["segmentation_backend"] = self.model_type_var.get()
         settings["yolo"] = self.yolo.settings()
+        settings['text_labels'] = self.text_labels.settings()
         return settings
 
     def _apply_settings(self, settings: dict):
@@ -1868,6 +1876,8 @@ class LeafSegmenterGUI:
         yolo_settings = settings.get("yolo")
         if isinstance(yolo_settings, dict):
             self.yolo.apply_settings(yolo_settings)
+        if isinstance(settings.get('text_labels'), dict):
+            self.text_labels.restore_settings(settings['text_labels'])
         mode = settings.get("segmentation_backend")
         if mode in ("sam2", "tip", "yolo"):
             self.model_type_var.set(mode)
@@ -2835,6 +2845,10 @@ class LeafSegmenterGUI:
                 tag += f" [REF:{int(meta['refined_from']):03d}]"
             if meta.get("source") == "yolo":
                 tag += " " + str(meta.get("class_name", "object"))[:14]
+            from export_names import record_label
+            name = record_label(m)
+            if name:
+                tag += ' | ' + name
             self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px{tag}")
             self.lb.itemconfigure(i, background=self.colors['bg_pale'] if i % 2 == 0 else self.colors['bg_medium'])
         self.workspace.refresh_regions()
@@ -6518,6 +6532,7 @@ class LeafSegmenterGUI:
             img_seg=seg_img if seg_img is not None else base_img,
             rotate_applied=bool(info.get('rotate_applied', False)),
             source_name=info.get('source_name') or Path(info.get('source_image') or '').name or None,
+            text_review=info.get('text_review'),
         )
 
 
@@ -7022,6 +7037,8 @@ class LeafSegmenterGUI:
             self.show_image(self.img)
 
     def _render_preview(self):
+        if hasattr(self, 'text_labels'):
+            self.text_labels.sync()
         if hasattr(self, 'roi_tools'):
             self.roi_tools.sync()
         if hasattr(self, "scale_tool"):
@@ -7083,6 +7100,8 @@ class LeafSegmenterGUI:
             self.roi_tools.draw()
         if hasattr(self, "scale_tool"):
             self.scale_tool.draw_overlay()
+        if hasattr(self, 'text_labels'):
+            self.text_labels.draw()
 
     
     # ---------- Crop helpers (INSIDE the class) ----------
@@ -7541,9 +7560,16 @@ class LeafSegmenterGUI:
 
     # ---- Segment ----
     def segment(self):
+        if hasattr(self, 'folder_exports') and self.folder_exports.run is not None:
+            messagebox.showwarning('Folder run active', 'Use the folder text reviewer or Stop the folder run '
+                'before starting a separate Segment action.', parent=self.root)
+            return
         if self.img is None:
             self.set_status("No image loaded", "warning")
             messagebox.showwarning("No image", "Open an image first.")
+            return
+
+        if hasattr(self, 'text_labels') and not self.text_labels.before_segment():
             return
 
         # Explicit YOLO selection takes precedence over legacy custom-model flags.
@@ -7613,9 +7639,8 @@ class LeafSegmenterGUI:
 
             # Schedule GUI updates on main thread
             def _update_gui():
-                self.lb.delete(0, tk.END)
-                for i, m in enumerate(masks):
-                    self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px")
+                self.text_labels.segment_completed(self.sr)
+                self._rebuild_mask_list()
                 self.show_image(seg_img)
                 self._hide_busy()
                 if bool(self.target_filter_enable.get()) and (self.target_filter_stats or self.target_clf is not None):
@@ -7742,9 +7767,8 @@ class LeafSegmenterGUI:
             )
 
             def _update_gui():
-                self.lb.delete(0, tk.END)
-                for i, m in enumerate(masks):
-                    self.lb.insert(tk.END, f"{i:03d}   {int(m['area']):>9,} px")
+                self.text_labels.segment_completed(self.sr)
+                self._rebuild_mask_list()
                 if masks:
                     # show overlay by default so the mask is visible
                     try:
@@ -8344,6 +8368,7 @@ class LeafSegmenterGUI:
                 "meta": {
                     "loaded_from": str(mask_path),
                     **self._restore_geometry_metadata(item, base_dir, mask_bool.shape),
+                    **({'text_label': json.loads(item['text_label_json'])} if item.get('text_label_json') else {}),
                     **({"source": item["model_source"],
                         "class_id": int(item["class_id"]) if item.get("class_id") else None,
                         "class_name": item.get("class_name", ""),
@@ -8425,6 +8450,7 @@ class LeafSegmenterGUI:
             img_seg=seg_img,
             rotate_applied=False,
             source_name=mask_exports.manifest_source_name(path),
+            text_review=json.loads(path.read_text()).get('text_review') if path.suffix.lower() == '.json' else None,
         )
 
         if hasattr(self, "_picks"):
@@ -8477,7 +8503,7 @@ class LeafSegmenterGUI:
             row = phenotype_metrics.measure_record(self.sr.img_color, self.sr.masks[idx], idx,
                                                    str(self.img_path or ""), flags, scale)
             # Match the original mask-list index, not the selected subset ordinal.
-            row["Segment"] = segment_name(self.sr.source_name or self.img_path, idx)
+            row["Segment"] = segment_name(self.sr.source_name or self.img_path, idx, self.sr.masks[idx])
             row["FileName"] = image_name(self.sr.source_name or self.img_path)
             rows.append(row)
         phenotype_metrics.write_rows(rows, out_csv)

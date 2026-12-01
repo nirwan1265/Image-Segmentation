@@ -1,0 +1,6 @@
+# Experimental only: install in a separate OCR test environment, not the app/base.
+# Reuse the app's matched Torch/Torchvision pair through --system-site-packages.
+transformers>=4.45,<5
+easyocr>=1.7,<2
+opencv-python-headless>=4.7,<5
+pyobjc-framework-Vision>=10; sys_platform == "darwin"
