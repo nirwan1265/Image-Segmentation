@@ -1361,10 +1361,13 @@ Implementation stages, verification and known limits are recorded in
 
 ### Leaf Completion
 
-Complete partial/occluded leaf masks using interactive shape templates:
+Complete partial/occluded leaf masks using interactive shape templates. The
+fitter now searches position, rotation, width and length rather than simply
+placing a shape at the mask centroid. Its score balances uncovered visible
+tissue, added area and boundary agreement, with a hard automatic-growth cap.
 
 1. Select a mask from the mask list
-2. Pick a template from the Geometric or Crop Species gallery and click "Preview"
+2. Pick a template from the Geometric or Crop Species gallery, set the fitting controls below, and click "Preview"
 3. Adjust the shape using:
    - **Size**: `+`/`−` buttons to grow/shrink by 5%
    - **Position**: Drag on the preview to reposition
@@ -1374,9 +1377,40 @@ Complete partial/occluded leaf masks using interactive shape templates:
 5. Click "Update" to apply the completed shape to the mask
 6. Or click "Cancel" to discard changes
 
+**Fitting controls:**
+
+- **Added-area cost** defaults to **0.6**. Increase it for a more conservative fit; decrease it to tolerate more inferred area. This is a geometric penalty, not a model confidence threshold.
+- **Max auto-added %** defaults to **50% of the current mask's area**. For example, a 1,000-pixel mask may automatically gain at most 500 pixels. Set 0 for no automatic addition. The cap is checked again at original image resolution; surplus additions are trimmed by distance from observed tissue if needed.
+- **Fit-support coverage** describes template overlap before the original mask is merged back in. The search is deterministic and bounded; it reports the best fit it found, not a guaranteed global optimum or biological confidence.
+- Dragging, rotating, resizing or editing is an explicit manual override of the automatic growth bound. Every original foreground pixel is still retained, including stalks and disconnected observed pieces. Manual editing can remove proposed additions, but cannot erase observed foreground through this completion tool.
+
+Every gallery thumbnail now comes from the **same canonical silhouette used
+for fitting**. All 18 Crop Species choices have actual species-inspired
+templates, not an ellipse fallback. These are **stylized, adjustable priors**,
+not traced specimens, learned species models or validated anatomy. Arabidopsis
+is one rounded blade plus petiole (not a whole rosette); barley is one blade
+(not a tiller cluster). Tomato/Potato use compound-leaf silhouettes and Soybean
+uses a trifoliate silhouette; for one isolated leaflet, choose a geometric
+Ovate/Elliptical form instead. Choose the unit you actually segmented.
+
+Registration results are cached, so manual movement reuses the fitted
+geometry rather than running optimization on every drag. Tiny stray observed
+components may be excluded from fitting support when one component holds at
+least 90% of foreground, but **none of their original pixels are removed**.
+New disconnected template islands are not added. The fitting options are in a
+scrollable sidebar, with Preview/Update/Cancel pinned below it, to keep the
+main actions accessible.
+
+Applying a completion recomputes area/bounds and marks newly added pixels as
+**estimated**, including their predicted-pixel export mask. Observed-color
+measurements exclude these inferred pixels; geometric measurements include
+them with estimated-geometry provenance. Undo restores the previous mask. A
+preview cannot overwrite a mask that changed since it was created.
+
 This workflow fits a chosen shape and allows manual boundary refinement. It
 is distinct from the learned mask-to-mask completion CLI described below;
 a fitted template is not evidence that a hidden biological boundary has been recovered.
+Implementation and validation bookkeeping: [bounded leaf fitting](docs/LEAF_SHAPE_FITTING.md).
 
 ### Leaf Unfolding
 
@@ -1401,6 +1435,7 @@ The modular app's supporting files live in `app/`:
 - `app/sam2_utils.py` - SAM2 loading, bundles, and configuration helpers
 - `app/tip_segmenter_trainer.py` + `app/tip_segmenter_model.py` - Custom segmentation training and inference
 - `app/mask_completion.py` - Mask-only U-Net training, testing, and inference
+- `app/leaf_shape_fitting.py` - Shared silhouettes, bounded geometric registration and pixel-preserving completion
 - `app/tab_train.py`, `app/tab_leaf_completion.py`, `app/tab_leaf_unfolding.py` - Workflow panels
 - `app/image_processing.py`, `app/mask_utils.py`, `app/phenotyping.py` - Image processing, mask operations, and phenotype export
 - `app/color_filter.py` + `app/app_visuals.py` - Color filtering and GUI styling
@@ -1413,7 +1448,7 @@ The modular app's supporting files live in `app/`:
 
 **Script:** `app/mask_completion.py`
 
-> **Note:** The GUI now uses geometric shape fitting (ellipse) for leaf completion, which is faster and more interactive. The ML-based approach below is still available as a CLI tool for batch processing or cases where geometric fitting isn't sufficient.
+> **Note:** The Leaf Completion gallery uses bounded geometric template fitting (geometric and species-inspired silhouettes), not a trained model. The separate learned mask-to-mask completion workflow below remains available; neither method guarantees the true hidden outline.
 
 ### How It Works
 

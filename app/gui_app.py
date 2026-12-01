@@ -3046,76 +3046,10 @@ class LeafSegmenterGUI:
             messagebox.showerror("Shape Completion", f"Failed to load shape model:\n{e}")
 
     def on_extend_shape(self):
-        """Extend selected mask using geometric shape fitting (no model needed)."""
-        sel = self.lb.curselection()
-        if not sel:
-            messagebox.showwarning("Extend Shape", "Select a mask first.")
-            return
-        if len(sel) > 1:
-            messagebox.showwarning("Extend Shape", "Select only one mask.")
-            return
-        if self.sr is None or not self.sr.masks:
-            messagebox.showwarning("Extend Shape", "No masks available.")
-            return
-
-        idx = sel[0]
-        if idx >= len(self.sr.masks):
-            return
-
-        # Get the mask segmentation data
-        mask_data = self.sr.masks[idx]
-        base = mask_data["segmentation"].copy()
-        shape_type = self.shape_extend_var.get()
-
-        # Fit shape and get completed mask
-        completed = self._fit_shape_to_mask(base, shape_type)
-        if completed is None:
-            messagebox.showwarning("Extend Shape", "Could not fit shape to mask.")
-            return
-
-        # Calculate added area
-        added = np.logical_and(completed, ~base)
-        base_area = int(base.sum())
-        completed_area = int(completed.sum())
-        added_area = int(added.sum())
-
-        if added_area == 0:
-            messagebox.showinfo("Extend Shape", f"Shape fitting did not extend the mask.\nThe {shape_type} shape fits within the original mask.")
-            return
-
-        # Calculate average RGB color from original segment area
-        avg_color = None
-        if self.sr is not None and self.sr.img_color is not None:
-            img_arr = self.sr.img_color
-            if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
-                mask_pixels = img_arr[base]
-                if len(mask_pixels) > 0:
-                    avg_r = int(mask_pixels[:, 0].mean())
-                    avg_g = int(mask_pixels[:, 1].mean())
-                    avg_b = int(mask_pixels[:, 2].mean())
-                    avg_color = (avg_r, avg_g, avg_b)
-
-        # Update the mask with completed version
-        self.sr.masks[idx]["segmentation"] = completed
-        self.sr.masks[idx]["area"] = completed_area
-
-        # Store extended info for visualization
-        if not hasattr(self, '_mask_extended_info'):
-            self._mask_extended_info = {}
-        self._mask_extended_info[idx] = {
-            'extended_bool': added,
-            'avg_color': avg_color,
-            'shape_type': shape_type,
-        }
-
-        print(f"[Extend Shape] {shape_type}: Base area: {base_area}, Completed: {completed_area}, Added: {added_area}")
-
-        # Update display
-        self._rebuild_mask_list()
-        self.lb.selection_clear(0, tk.END)
-        self.lb.selection_set(idx)
-        self.on_select_mask(None)
-        self.set_status(f"Extended with {shape_type}: +{added_area} pixels", "success")
+        """Legacy direct action; use the same bounded fitting and safe application."""
+        self._preview_leaf_completion()
+        if self._pending_leaf_completion:
+            self._apply_leaf_completion()
 
     def _update_leaf_completion_preview(self, mask: np.ndarray = None, idx: int = None):
         """Update the original mask preview in the Leaf Completion tab."""
@@ -3214,7 +3148,7 @@ class LeafSegmenterGUI:
 
         # Get the mask
         mask_data = self.sr.masks[idx]
-        base = mask_data["segmentation"].copy()
+        base = np.asarray(mask_data["segmentation"], dtype=bool).copy()
         shape_type = self.shape_extend_var.get()
 
         # Reset scale factor, offset, and rotation when doing a fresh preview
@@ -3258,6 +3192,8 @@ class LeafSegmenterGUI:
         # Store base info for scaling
         self._leaf_preview_base = base
         self._leaf_preview_idx = idx
+        self._leaf_preview_result = self.sr
+        self._leaf_preview_source = str(self.img_path or '')
 
         # Update stats
         if added_area > 0:
@@ -3322,7 +3258,9 @@ class LeafSegmenterGUI:
         shape_type = self.shape_extend_var.get()
 
         # Fit shape with current scale
-        completed = self._fit_shape_to_mask(base, shape_type, scale=self._leaf_scale_factor)
+        completed = self._fit_shape_to_mask(base, shape_type, scale=self._leaf_scale_factor,
+            offset=tuple(getattr(self, '_leaf_shape_offset', (0, 0))),
+            rotation=getattr(self, '_leaf_rotation_offset', 0))
         if completed is None:
             return
 
@@ -3361,61 +3299,43 @@ class LeafSegmenterGUI:
         }
 
     def _apply_leaf_completion(self):
-        """Apply the pending leaf completion to the mask."""
-        self._push_undo("leaf completion")
-        if not self._pending_leaf_completion:
-            messagebox.showwarning("Leaf Completion", "No pending completion. Click 'Preview' first.")
-            return
-
+        """Apply without deleting observations; record inferred geometry separately."""
+        from leaf_shape_fitting import completed_record
         pending = self._pending_leaf_completion
+        if not pending:
+            messagebox.showwarning('Leaf Completion', "Click Preview before applying.")
+            return
         idx = pending['idx']
-        completed = pending['completed']
-        shape_type = pending['shape_type']
-        added_area = pending['added_area']
-        completed_area = pending['completed_area']
-        base = pending['base']
-
-        # Calculate average RGB color from original segment area
-        avg_color = None
-        if self.sr is not None and self.sr.img_color is not None:
-            img_arr = self.sr.img_color
-            if img_arr.ndim == 3 and img_arr.shape[2] >= 3:
-                mask_pixels = img_arr[base]
-                if len(mask_pixels) > 0:
-                    avg_r = int(mask_pixels[:, 0].mean())
-                    avg_g = int(mask_pixels[:, 1].mean())
-                    avg_b = int(mask_pixels[:, 2].mean())
-                    avg_color = (avg_r, avg_g, avg_b)
-
-        # Update the mask
-        self.sr.masks[idx]["segmentation"] = completed
-        self.sr.masks[idx]["area"] = completed_area
-
-        # Store extended info for visualization
-        added = np.logical_and(completed, ~base)
-        if not hasattr(self, '_mask_extended_info'):
-            self._mask_extended_info = {}
-        self._mask_extended_info[idx] = {
-            'extended_bool': added,
-            'avg_color': avg_color,
-            'shape_type': shape_type,
-        }
-
-        print(f"[Leaf Completion] Applied {shape_type}: +{added_area} pixels")
-
-        # Clear pending
+        try:
+            if (getattr(self, '_leaf_preview_result', None) is not self.sr or
+                    getattr(self, '_leaf_preview_source', None) != str(self.img_path or '')):
+                raise ValueError('The image or segmentation changed after preview. Preview again before applying.')
+            if self.sr is None or not 0 <= idx < len(self.sr.masks):
+                raise ValueError('The selected mask no longer exists. Preview again.')
+            record = completed_record(self.sr.masks[idx], pending['base'], pending['completed'],
+                                      getattr(self, '_leaf_fit_info', None))
+        except ValueError as exc:
+            messagebox.showwarning('Leaf Completion', str(exc), parent=self.root)
+            return
+        self._push_undo('leaf completion')
+        self.sr.masks[idx] = record
+        base = np.asarray(pending['base'], dtype=bool)
+        added_area = int((record['segmentation'] & ~base).sum())
+        completed_area = record['area']
+        meta = record['meta']
+        observed = base & ~np.asarray(meta.get('extended_bool', np.zeros_like(base)), dtype=bool)
+        pixels = self.sr.img_color[observed]
+        average = tuple(map(int, pixels.mean(axis=0))) if len(pixels) else None
+        if not hasattr(self, '_mask_extended_info'): self._mask_extended_info = {}
+        self._mask_extended_info[idx] = dict(extended_bool=meta.get('extended_bool', np.zeros_like(base)),
+                                           avg_color=average, shape_type=pending['shape_type'])
         self._pending_leaf_completion = None
-        self._leaf_update_btn.configure(state="disabled")
-
-        # Update display
+        self._leaf_update_btn.configure(state='disabled')
         self._rebuild_mask_list()
-        self.lb.selection_clear(0, tk.END)
-        self.lb.selection_set(idx)
+        self.lb.selection_clear(0, tk.END); self.lb.selection_set(idx)
         self.on_select_mask(None)
-        self.set_status(f"Applied {shape_type}: +{added_area} pixels", "success")
-
-        # Update the preview to show final result
-        self._leaf_stats_label.configure(text=f"✓ Mask updated: {completed_area:,} px (+{added_area:,} added)")
+        self.set_status(f"Applied {pending['shape_type']}: +{added_area} pixels (estimated)", 'success')
+        self._leaf_stats_label.configure(text=f'Mask updated: {completed_area:,} px (+{added_area:,} estimated)')
 
     def _cancel_leaf_completion(self):
         """Cancel the pending leaf completion."""
@@ -3876,7 +3796,8 @@ class LeafSegmenterGUI:
         cv2.fillPoly(new_completed, [pts], 1)
 
         # Update pending completion
-        base = self._leaf_edit_base
+        base = np.asarray(self._leaf_edit_base, dtype=bool)
+        new_completed = np.logical_or(new_completed, base)
         added = np.logical_and(new_completed, ~base)
         completed_area = int(new_completed.sum())
         added_area = int(added.sum())
@@ -4085,75 +4006,8 @@ class LeafSegmenterGUI:
         }
 
     def _draw_leaf_shape_on_canvas(self, canvas, shape: str, w: int, h: int, color: str = None):
-        """Draw a leaf shape icon on a canvas of given size."""
-        if color is None:
-            color = self.colors.get('accent', '#75E6DA')
-
-        canvas.delete("all")
-        cx, cy = w // 2, h // 2
-        margin = int(w * 0.12)
-
-        if shape == "Ellipse":
-            # Simple oval
-            canvas.create_oval(margin, margin + 2, w - margin, h - margin - 2, fill=color, outline="")
-
-        elif shape == "Orbicular":
-            # Round with stem notch at bottom
-            canvas.create_oval(margin, margin, w - margin, h - margin - 4, fill=color, outline="")
-            # Small notch for stem
-            notch_w = int(w * 0.12)
-            canvas.create_rectangle(cx - notch_w, h - margin - 2, cx + notch_w, h - 2,
-                                    fill=self.colors['bg_dark'], outline="")
-
-        elif shape == "Ovate":
-            # Egg shape, wider at base
-            pts = [
-                (cx, margin),           # top point
-                (margin + 2, cy - 2),   # left upper
-                (margin, h - margin - 4),  # left lower (wider)
-                (cx, h - margin),       # bottom
-                (w - margin, h - margin - 4),  # right lower (wider)
-                (w - margin - 2, cy - 2),  # right upper
-            ]
-            canvas.create_polygon(pts, fill=color, outline="", smooth=True)
-
-        elif shape == "Obovate":
-            # Egg shape, wider at top
-            pts = [
-                (cx, margin),           # top
-                (margin, cy - 4),       # left upper (wider)
-                (margin + 4, h - margin - 4),  # left lower
-                (cx, h - margin),       # bottom point
-                (w - margin - 4, h - margin - 4),  # right lower
-                (w - margin, cy - 4),   # right upper (wider)
-            ]
-            canvas.create_polygon(pts, fill=color, outline="", smooth=True)
-
-        elif shape == "Lanceolate":
-            # Narrow, pointed - lance shape
-            narrow = int(w * 0.22)
-            pts = [
-                (cx, margin),           # top point
-                (cx - narrow, cy - 4),  # left
-                (cx - narrow + 2, h - margin - 4),  # left lower
-                (cx, h - margin),       # bottom point
-                (cx + narrow - 2, h - margin - 4),  # right lower
-                (cx + narrow, cy - 4),  # right
-            ]
-            canvas.create_polygon(pts, fill=color, outline="", smooth=True)
-
-        elif shape == "Ensiform":
-            # Sword shape - very narrow, long
-            narrow = int(w * 0.12)
-            pts = [
-                (cx, margin),           # top point (sharp)
-                (cx - narrow - 2, cy - 8),  # left upper
-                (cx - narrow, h - margin - 4),  # left lower
-                (cx, h - margin),       # bottom
-                (cx + narrow, h - margin - 4),  # right lower
-                (cx + narrow + 2, cy - 8),  # right upper
-            ]
-            canvas.create_polygon(pts, fill=color, outline="", smooth=True)
+        tab_leaf_completion._draw_shape(canvas, shape, w, h,
+            color or self.colors.get('accent', '#75E6DA'), self.colors.get('accent_active', '#2ea85e'))
 
     def _on_leaf_shape_selected(self, event=None):
         """Handle leaf shape selection - update gallery highlights and preview."""
@@ -4186,311 +4040,38 @@ class LeafSegmenterGUI:
 
     def _fit_shape_to_mask(self, mask: np.ndarray, shape_type: str, scale: float = 1.0,
                            offset: tuple = (0, 0), rotation: float = 0) -> np.ndarray | None:
-        """Fit a geometric shape to the mask and return the completed mask.
-
-        Alignment strategy (automatic, no user effort needed):
-          1. CENTROID  — shape center = pixel centroid of the mask
-          2. ORIENTATION — shape angle = PCA major axis of the mask pixels
-          3. SCALE — shape axes = PCA major/minor lengths × scale factor
-
-        Args:
-            mask: Binary mask (bool array)
-            shape_type: Shape name string (matches LEAF_SHAPES in tab_leaf_completion.py)
-            scale: Scale factor (1.0 = fit tightly to mask extents)
-            offset: (dx, dy) manual drag offset in pixels
-            rotation: Additional rotation in degrees (from rotate buttons)
-
-        Returns:
-            Completed binary mask (bool) or None if fitting failed
-        """
-        H, W = mask.shape[:2]
-        completed = np.zeros((H, W), dtype=np.uint8)
-
-        # ── 1. CENTROID — pixel centre of mass ───────────────────────────────
-        ys, xs = np.nonzero(mask)
-        if len(xs) < 5:
+        """Cache bounded automatic registration; apply manual transforms afterwards."""
+        import hashlib
+        from dataclasses import asdict
+        from leaf_shape_fitting import fit_shape
+        base = np.asarray(mask, dtype=bool)
+        try:
+            cost = float(self.leaf_fit_area_cost.get())
+            limit = float(self.leaf_fit_growth_limit.get()) / 100.
+        except (ValueError, tk.TclError):
+            messagebox.showwarning('Leaf shape fitting', 'Enter numeric added-area cost and growth limit.', parent=self.root)
             return None
-        cx = float(xs.mean()) + offset[0]
-        cy = float(ys.mean()) + offset[1]
-
-        # ── 2. PCA ORIENTATION — major axis angle ────────────────────────────
-        pts = np.stack([xs, ys], axis=1).astype(np.float32)
-        pts_c = pts - pts.mean(axis=0)
-        cov = (pts_c.T @ pts_c) / max(1, len(pts_c) - 1)
-        eigvals, eigvecs = np.linalg.eigh(cov)
-        order = np.argsort(eigvals)[::-1]   # largest eigenvalue first
-        vmaj = eigvecs[:, order[0]]          # major axis direction vector
-
-        # cv2.ellipse angle convention: degrees from vertical (Y-axis), clockwise
-        pca_angle = float(np.degrees(np.arctan2(vmaj[0], vmaj[1]))) + rotation
-
-        # ── 3. SCALE — PCA-based axis lengths ────────────────────────────────
-        proj_maj = pts_c @ vmaj
-        proj_min = pts_c @ np.array([-vmaj[1], vmaj[0]])
-        half_maj = float((proj_maj.max() - proj_maj.min()) / 2.0) * scale
-        half_min = float((proj_min.max() - proj_min.min()) / 2.0) * scale
-        half_maj = max(half_maj, 3.0)
-        half_min = max(half_min, 3.0)
-
-        # cv2 ellipse axes = (half_minor, half_major) when angle aligns with Y
-        axes = (half_min, half_maj)
-        center_i = (int(round(cx)), int(round(cy)))
-
-        # ── Helper: draw rotated polygon on `completed` ───────────────────────
-        def _rot_pts(local_pts_nm):
-            """Convert normalised [-1..1] local coords → pixel coords.
-            local_pts_nm: list of (u, v) where u=minor axis, v=major axis.
-            """
-            ang_r = np.radians(pca_angle)
-            cos_a, sin_a = np.cos(ang_r), np.sin(ang_r)
-            # major axis direction in image space
-            maj_x =  sin_a;  maj_y = cos_a
-            min_x =  cos_a;  min_y = -sin_a
-            out = []
-            for u, v in local_pts_nm:
-                px = cx + u * half_min * min_x + v * half_maj * maj_x
-                py = cy + u * half_min * min_y + v * half_maj * maj_y
-                out.append((int(round(px)), int(round(py))))
-            return np.array(out, dtype=np.int32)
-
-        s = shape_type.lower().replace("-", "").replace(" ", "")
-
-        # ── Draw each shape ───────────────────────────────────────────────────
-
-        if s in ("ellipse", "elliptical"):
-            cv2.ellipse(completed, center_i, (int(half_min), int(half_maj)),
-                        pca_angle, 0, 360, 255, -1)
-
-        elif s == "orbicular":
-            r = int(max(half_maj, half_min))
-            cv2.circle(completed, center_i, r, 255, -1)
-
-        elif s == "ovate":
-            # Egg: wide rounded base, tapered apex
-            # Shift centroid slightly toward base so widest part ~40% from bottom
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),  # apex
-                ( 0.55, -0.40),  # upper right
-                ( 0.90,  0.10),  # widest right
-                ( 0.72,  0.65),  # lower right
-                ( 0.28,  1.00),  # base right
-                ( 0.0,   0.85),  # base centre
-                (-0.28,  1.00),
-                (-0.72,  0.65),
-                (-0.90,  0.10),
-                (-0.55, -0.40),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "obovate":
-            # Reversed egg: wide top, narrow base
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),  # narrow tip top
-                ( 0.40, -0.55),
-                ( 0.88, -0.10),  # widest right (above mid)
-                ( 0.75,  0.50),
-                ( 0.35,  1.00),  # narrow base right
-                ( 0.0,   0.80),
-                (-0.35,  1.00),
-                (-0.75,  0.50),
-                (-0.88, -0.10),
-                (-0.40, -0.55),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "cordate":
-            # Heart: two lobes at top, pointed tip at base
-            # Left lobe
-            lobe_cx = cx - half_min * 0.30
-            lobe_cy = cy - half_maj * 0.35
-            lobe_r  = (half_min * 0.58, half_maj * 0.45)
-            cv2.ellipse(completed,
-                        (int(round(lobe_cx)), int(round(lobe_cy))),
-                        (int(lobe_r[0]), int(lobe_r[1])),
-                        pca_angle, 0, 360, 255, -1)
-            # Right lobe
-            lobe_cx2 = cx + half_min * 0.30
-            cv2.ellipse(completed,
-                        (int(round(lobe_cx2)), int(round(lobe_cy))),
-                        (int(lobe_r[0]), int(lobe_r[1])),
-                        pca_angle, 0, 360, 255, -1)
-            # Lower body to pointed tip
-            pts_poly = _rot_pts([
-                (-0.90, -0.20),
-                ( 0.90, -0.20),
-                ( 0.0,   1.00),   # pointed tip
-                ( 0.0,  -0.10),   # inner notch
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "reniform":
-            # Kidney: wide, shallow, concave at base centre
-            pts_poly = _rot_pts([
-                ( 0.0,  -0.65),
-                ( 0.60, -0.90),
-                ( 0.95, -0.20),
-                ( 0.88,  0.55),
-                ( 0.35,  0.90),
-                ( 0.08,  0.60),   # base indentation right
-                ( 0.0,   0.45),   # base centre notch
-                (-0.08,  0.60),
-                (-0.35,  0.90),
-                (-0.88,  0.55),
-                (-0.95, -0.20),
-                (-0.60, -0.90),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "lanceolate":
-            # Lance: widest at ~35% from base, sharp both ends
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),   # pointed apex
-                ( 0.52, -0.10),   # right shoulder (widest)
-                ( 0.28,  1.00),   # base right
-                ( 0.0,   0.75),   # rounded base
-                (-0.28,  1.00),
-                (-0.52, -0.10),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "oblanceolate":
-            # Reversed lance: widest near apex, narrower base
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),   # narrow apex
-                ( 0.50, -0.45),   # right shoulder (widest, near top)
-                ( 0.20,  1.00),   # base right (narrow)
-                ( 0.0,   0.85),
-                (-0.20,  1.00),
-                (-0.50, -0.45),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "oblong":
-            # Rectangular body, parallel sides, rounded ends
-            pts_poly = _rot_pts([
-                (-0.50, -1.00),
-                ( 0.0,  -0.88),
-                ( 0.50, -1.00),
-                ( 0.50,  1.00),
-                ( 0.0,   0.88),
-                (-0.50,  1.00),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "linear":
-            # Very narrow strap, parallel sides, rounded ends
-            pts_poly = _rot_pts([
-                (-0.18, -1.00),
-                ( 0.0,  -0.90),
-                ( 0.18, -1.00),
-                ( 0.18,  1.00),
-                ( 0.0,   0.90),
-                (-0.18,  1.00),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s in ("ensiform", "sword"):
-            # Sword: narrow uniform width, sharp tip
-            pts_poly = _rot_pts([
-                (-0.14, -1.00),
-                ( 0.0,  -0.88),
-                ( 0.14, -1.00),
-                ( 0.10,  0.90),
-                ( 0.0,   1.00),   # sharp tip
-                (-0.10,  0.90),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s in ("cuneate", "wedge"):
-            # Wedge: narrow pointed base, wide flat top
-            pts_poly = _rot_pts([
-                (-0.92, -0.85),
-                ( 0.92, -0.85),
-                ( 0.92, -1.00),
-                (-0.92, -1.00),
-                ( 0.0,   1.00),   # pointed base
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "spathulate":
-            # Spoon: narrow stalk, wide round blade at top
-            # Stalk (lower half)
-            pts_stalk = _rot_pts([
-                (-0.18,  0.10),
-                ( 0.18,  0.10),
-                ( 0.18,  1.00),
-                (-0.18,  1.00),
-            ])
-            cv2.fillPoly(completed, [pts_stalk], 255)
-            # Round blade (upper half)
-            blade_cx = int(round(cx + (-half_maj * 0.35) * np.sin(np.radians(pca_angle))))
-            blade_cy = int(round(cy + (-half_maj * 0.35) * np.cos(np.radians(pca_angle))))
-            cv2.ellipse(completed,
-                        (blade_cx, blade_cy),
-                        (int(half_min * 0.88), int(half_maj * 0.55)),
-                        pca_angle, 0, 360, 255, -1)
-
-        elif s in ("deltoid", "triangular"):
-            # Triangle: wide base, pointed apex
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),   # apex
-                ( 0.95,  1.00),   # base right
-                ( 0.0,   0.70),   # slight base concavity
-                (-0.95,  1.00),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s == "rhomboid":
-            # Diamond: widest at mid-height
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),
-                ( 0.88,  0.0 ),
-                ( 0.0,   1.00),
-                (-0.88,  0.0 ),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s in ("sagittate", "sagittata"):
-            # Arrowhead: pointed apex, basal lobes pointing downward
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),   # apex
-                ( 0.58, -0.30),   # right shoulder
-                ( 0.30,  0.15),   # right waist
-                ( 0.72,  1.00),   # right lobe tip
-                ( 0.20,  0.55),   # right lobe inner
-                ( 0.0,   0.45),   # base notch
-                (-0.20,  0.55),
-                (-0.72,  1.00),
-                (-0.30,  0.15),
-                (-0.58, -0.30),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        elif s in ("hastate", "alabardata"):
-            # Halberd: pointed apex, basal lobes pointing sideways
-            pts_poly = _rot_pts([
-                ( 0.0,  -1.00),   # apex
-                ( 0.50, -0.35),   # right shoulder
-                ( 0.28,  0.10),   # right waist (pinch)
-                ( 0.95,  0.55),   # right lobe tip (sideways)
-                ( 0.28,  1.00),   # right lobe base
-                ( 0.0,   0.75),   # base centre
-                (-0.28,  1.00),
-                (-0.95,  0.55),
-                (-0.28,  0.10),
-                (-0.50, -0.35),
-            ])
-            cv2.fillPoly(completed, [pts_poly], 255)
-
-        else:
-            # Fallback: plain ellipse
-            cv2.ellipse(completed, center_i, (int(half_min), int(half_maj)),
-                        pca_angle, 0, 360, 255, -1)
-
-        # ── Merge with original mask (never remove existing pixels) ──────────
-        completed_bool = (completed > 127)
-        completed_bool = np.logical_or(completed_bool, mask)
-        return completed_bool
+        key = (hashlib.sha256(base.tobytes()).hexdigest(), base.shape, shape_type, cost, limit)
+        cache = getattr(self, '_leaf_fit_cache', {})
+        try:
+            if key not in cache:
+                fit = fit_shape(base, shape_type, cost, limit)
+                if len(cache) >= 4: cache.pop(next(iter(cache)))
+                cache[key] = fit
+                self._leaf_fit_cache = cache
+            fit = cache[key]
+            if fit is None: return None
+            self._leaf_fit_info = asdict(fit)
+            self._leaf_fit_info['method'] = 'bounded_template_registration'
+            manual = scale != 1 or tuple(offset) != (0, 0) or rotation != 0
+            self._leaf_fit_status.set(f'Fit-support coverage: {fit.coverage:.1%}; '
+                f'automatic growth limit: {limit:.0%}. ' +
+                ('Manual transform overrides the automatic growth limit.' if manual else
+                 'Bounded best-found fit, not a recovered biological boundary.'))
+            return fit.complete(base, scale, offset, rotation)
+        except ValueError as exc:
+            messagebox.showwarning('Leaf shape fitting', str(exc), parent=self.root)
+            return None
 
     def on_complete_selected_mask(self):
         """Complete selected mask using shape completion model (no SAM).

@@ -7,7 +7,7 @@ Builds the "Leaf Completion" tab content.
 
 Two shape galleries in a sub-notebook:
   • Geometric Shapes  — classic botanical forms (Ovate, Lanceolate, …)
-  • Crop Species      — real plant leaf silhouettes (Maize, Tomato, …)
+  • Crop Species      — stylized leaf/compound-leaf priors (Maize, Tomato, …)
 
 Public function:
     build(app, parent_frame)
@@ -17,471 +17,29 @@ import tkinter as tk
 from tkinter import ttk
 
 
-# =============================================================================
-# Geometric shape registry
-# =============================================================================
-
-LEAF_SHAPES = [
-    "Orbicular",    "Elliptical",   "Ovate",
-    "Obovate",      "Cordate",      "Reniform",
-    "Lanceolate",   "Oblanceolate", "Oblong",
-    "Linear",       "Ensiform",     "Cuneate",
-    "Spathulate",   "Deltoid",      "Rhomboid",
-    "Sagittate",    "Hastate",      "Ellipse",
-]
-
-# =============================================================================
-# Crop species registry
-# =============================================================================
-
-CROP_SHAPES = [
-    "Maize",        "Wheat",        "Sorghum",
-    "Rice",         "Barley",       "Arabidopsis",
-    "Tomato",       "Soybean",      "Sunflower",
-    "Tobacco",      "Cassava",      "Cotton",
-    "Grape",        "CommonBean",   "Cucumber",
-    "Potato",       "Pepper",       "Lettuce",
-]
+from leaf_shape_fitting import LEAF_SHAPES, CROP_SHAPES, template_mask
+from workspace_ui import ScrollRegion
+import cv2
+import numpy as np
 
 GALLERY_COLS = 3
 
 
-# =============================================================================
-# Geometric shape drawing
-# =============================================================================
-
-def _draw_shape(canvas: tk.Canvas, shape: str, W: int, H: int,
-                fill: str = "#40c074", outline: str = "#2ea85e") -> None:
+def _draw_shape(canvas, shape, W, H, fill="#40c074", outline="#2ea85e"):
+    """Render the same canonical silhouette that is used during fitting."""
     canvas.delete("all")
-    cx, cy = W / 2.0, H / 2.0
-    mx, my = W * 0.11, H * 0.08
-    hw = cx - mx
-    hh = cy - my
-
-    def poly(*pts, smooth=True):
-        canvas.create_polygon(*pts, fill=fill, outline=outline,
-                              width=1, smooth=smooth)
-
-    def oval(x0, y0, x1, y1):
-        canvas.create_oval(x0, y0, x1, y1, fill=fill, outline=outline, width=1)
-
-    s = shape.lower().replace("-", "").replace(" ", "")
-
-    if s in ("orbicular",):
-        r = min(hw, hh)
-        oval(cx - r, cy - r, cx + r, cy + r)
-    elif s in ("elliptical", "ellipse"):
-        oval(mx, my, W - mx, H - my)
-    elif s == "ovate":
-        poly(cx, my,
-             cx+hw*0.55, my+hh*0.35, cx+hw*0.90, cy,
-             cx+hw*0.72, cy+hh*0.55, cx+hw*0.30, H-my,
-             cx, H-my*0.6,
-             cx-hw*0.30, H-my, cx-hw*0.72, cy+hh*0.55,
-             cx-hw*0.90, cy, cx-hw*0.55, my+hh*0.35)
-    elif s == "obovate":
-        poly(cx, my*0.7,
-             cx+hw*0.40, my+hh*0.30, cx+hw*0.88, cy-hh*0.10,
-             cx+hw*0.75, cy+hh*0.50, cx+hw*0.38, H-my,
-             cx, H-my*1.3,
-             cx-hw*0.38, H-my, cx-hw*0.75, cy+hh*0.50,
-             cx-hw*0.88, cy-hh*0.10, cx-hw*0.40, my+hh*0.30)
-    elif s == "cordate":
-        oval(mx, my, cx+hw*0.15, cy*0.80)
-        oval(cx-hw*0.15, my, W-mx, cy*0.80)
-        poly(mx+hw*0.10, cy*0.55, cx, H-my, W-mx-hw*0.10, cy*0.55,
-             cx, cy*0.35, smooth=False)
-    elif s == "reniform":
-        poly(cx, my+hh*0.35,
-             cx+hw*0.60, my, cx+hw*0.95, cy-hh*0.10,
-             cx+hw*0.88, cy+hh*0.45, cx+hw*0.35, H-my,
-             cx+hw*0.08, H-my*0.65, cx, H-my*0.45,
-             cx-hw*0.08, H-my*0.65, cx-hw*0.35, H-my,
-             cx-hw*0.88, cy+hh*0.45, cx-hw*0.95, cy-hh*0.10,
-             cx-hw*0.60, my)
-    elif s == "lanceolate":
-        poly(cx, my,
-             cx+hw*0.52, my+hh*0.55, cx+hw*0.30, H-my,
-             cx, H-my*0.5,
-             cx-hw*0.30, H-my, cx-hw*0.52, my+hh*0.55)
-    elif s == "oblanceolate":
-        poly(cx, my*0.6,
-             cx+hw*0.50, my+hh*0.42, cx+hw*0.20, H-my,
-             cx, H-my*1.5,
-             cx-hw*0.20, H-my, cx-hw*0.50, my+hh*0.42)
-    elif s == "oblong":
-        w2 = hw * 0.50
-        poly(cx-w2, my+hh*0.25, cx, my, cx+w2, my+hh*0.25,
-             cx+w2, H-my-hh*0.25, cx, H-my, cx-w2, H-my-hh*0.25)
-    elif s == "linear":
-        w2 = hw * 0.18
-        poly(cx-w2, my+hh*0.15, cx, my, cx+w2, my+hh*0.15,
-             cx+w2, H-my-hh*0.15, cx, H-my, cx-w2, H-my-hh*0.15)
-    elif s in ("ensiform", "sword"):
-        w2 = hw * 0.14
-        poly(cx-w2, my+hh*0.10, cx, my, cx+w2, my+hh*0.10,
-             cx+w2*0.55, H-my, cx, H-my*0.3, cx-w2*0.55, H-my)
-    elif s in ("cuneate", "wedge"):
-        poly(cx-hw*0.92, my, cx+hw*0.92, my,
-             cx+hw*0.92, my+hh*0.30, cx, H-my,
-             cx-hw*0.92, my+hh*0.30, smooth=False)
-    elif s == "spathulate":
-        sw = hw * 0.18
-        poly(cx-sw, cy+hh*0.10, cx-sw, H-my,
-             cx+sw, H-my, cx+sw, cy+hh*0.10, smooth=False)
-        oval(cx-hw*0.82, my, cx+hw*0.82, my+hh*1.05)
-    elif s in ("deltoid", "triangular"):
-        poly(cx, my, cx+hw*0.95, H-my,
-             cx, H-my*0.55, cx-hw*0.95, H-my, smooth=False)
-    elif s == "rhomboid":
-        poly(cx, my, cx+hw*0.88, cy,
-             cx, H-my, cx-hw*0.88, cy, smooth=False)
-    elif s in ("sagittate", "sagittata"):
-        poly(cx, my,
-             cx+hw*0.58, cy*0.80, cx+hw*0.30, cy+hh*0.30,
-             cx+hw*0.72, H-my, cx+hw*0.20, cy+hh*0.55,
-             cx, cy+hh*0.65,
-             cx-hw*0.20, cy+hh*0.55, cx-hw*0.72, H-my,
-             cx-hw*0.30, cy+hh*0.30, cx-hw*0.58, cy*0.80)
-    elif s in ("hastate", "alabardata"):
-        poly(cx, my,
-             cx+hw*0.50, cy*0.75, cx+hw*0.28, cy+hh*0.25,
-             cx+hw*0.95, cy+hh*0.65, cx+hw*0.28, H-my*0.80,
-             cx, H-my*0.50,
-             cx-hw*0.28, H-my*0.80, cx-hw*0.95, cy+hh*0.65,
-             cx-hw*0.28, cy+hh*0.25, cx-hw*0.50, cy*0.75)
-    else:
-        oval(mx, my, W-mx, H-my)
+    mask = template_mask(shape)
+    contours, _ = cv2.findContours(mask.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    factor = min((W-6)/mask.shape[1], (H-6)/mask.shape[0])
+    dx, dy = (W-mask.shape[1]*factor)/2, (H-mask.shape[0]*factor)/2
+    for contour in contours:
+        points = contour.reshape(-1,2).astype(float)*factor+np.array([dx,dy])
+        canvas.create_polygon(*points.ravel().tolist(), fill=fill, outline=outline, width=1)
 
 
-# =============================================================================
-# Crop species shape drawing
-# =============================================================================
+def _draw_crop(canvas, species, W, H, fill="#40c074", outline="#2ea85e"):
+    _draw_shape(canvas, species, W, H, fill, outline)
 
-def _draw_crop(canvas: tk.Canvas, species: str, W: int, H: int,
-               fill: str = "#40c074", outline: str = "#2ea85e") -> None:
-    """Draw a species-specific leaf silhouette traced from real plant morphology."""
-    canvas.delete("all")
-    cx, cy = W / 2.0, H / 2.0
-    mx, my = W * 0.10, H * 0.07
-    hw = cx - mx
-    hh = cy - my
-
-    def poly(*pts, smooth=True):
-        canvas.create_polygon(*pts, fill=fill, outline=outline,
-                              width=1, smooth=smooth)
-
-    def oval(x0, y0, x1, y1):
-        canvas.create_oval(x0, y0, x1, y1, fill=fill, outline=outline, width=1)
-
-    def rect(x0, y0, x1, y1):
-        canvas.create_rectangle(x0, y0, x1, y1, fill=fill, outline=outline, width=1)
-
-    s = species.lower().replace(" ", "").replace("(", "").replace(")", "")
-
-    # ── Monocots — narrow, strap-like ────────────────────────────────────────
-
-    if s in ("maize", "corn", "maizecorn"):
-        # Long curved strap, wider in middle, slight curve (asymmetric)
-        poly(cx-hw*0.08, my,
-             cx+hw*0.35, my+hh*0.20,
-             cx+hw*0.55, cy,
-             cx+hw*0.40, cy+hh*0.50,
-             cx+hw*0.15, H-my,
-             cx-hw*0.05, H-my*0.60,
-             cx-hw*0.30, H-my,
-             cx-hw*0.50, cy+hh*0.40,
-             cx-hw*0.42, cy-hh*0.10,
-             cx-hw*0.18, my+hh*0.10)
-
-    elif s == "wheat":
-        # Very narrow, tapered both ends, slight twist
-        w2 = hw * 0.20
-        poly(cx-w2*0.6, my,
-             cx+w2*0.6, my,
-             cx+w2, cy-hh*0.20,
-             cx+w2*0.5, H-my,
-             cx, H-my*0.5,
-             cx-w2*0.5, H-my,
-             cx-w2, cy-hh*0.20)
-
-    elif s == "sorghum":
-        # Similar to maize but wider, more oval cross-section
-        poly(cx-hw*0.15, my,
-             cx+hw*0.45, my+hh*0.25,
-             cx+hw*0.65, cy,
-             cx+hw*0.45, cy+hh*0.55,
-             cx+hw*0.12, H-my,
-             cx, H-my*0.70,
-             cx-hw*0.25, H-my,
-             cx-hw*0.55, cy+hh*0.45,
-             cx-hw*0.50, cy-hh*0.05,
-             cx-hw*0.22, my+hh*0.12)
-
-    elif s == "rice":
-        # Very narrow, almost linear, long
-        w2 = hw * 0.14
-        poly(cx-w2*0.5, my,
-             cx+w2*0.5, my,
-             cx+w2, cy,
-             cx+w2*0.4, H-my,
-             cx, H-my*0.4,
-             cx-w2*0.4, H-my,
-             cx-w2, cy)
-
-    elif s == "barley":
-        # Multiple narrow blades (tiller cluster) — simplified as 3 thin straps
-        for dx, tilt in [(-hw*0.32, -0.18), (0, 0), (hw*0.32, 0.18)]:
-            w2 = hw * 0.10
-            pts = [
-                cx + dx - w2,     my + hh*0.15,
-                cx + dx + w2,     my + hh*0.15,
-                cx + dx + w2 + tilt*hh, H-my,
-                cx + dx + tilt*hh, H-my*0.50,
-                cx + dx - w2 + tilt*hh, H-my,
-            ]
-            canvas.create_polygon(*pts, fill=fill, outline=outline,
-                                   width=1, smooth=True)
-
-    # ── Dicots — broad, lobed ─────────────────────────────────────────────────
-
-    elif s == "arabidopsis":
-        # Rosette: central petiole hub with 5 ovate leaves radiating out
-        # Petiole hub
-        canvas.create_oval(cx-hw*0.08, cy-hh*0.08,
-                           cx+hw*0.08, cy+hh*0.08,
-                           fill=fill, outline=outline)
-        # 5 leaves at different angles
-        import math
-        for i, (ang_deg, lr, lh) in enumerate([
-            (270, 0.55, 0.40),   # top
-            (340, 0.50, 0.38),   # top-right
-            (200, 0.50, 0.38),   # top-left
-            (40,  0.45, 0.35),   # right
-            (140, 0.45, 0.35),   # left
-        ]):
-            a = math.radians(ang_deg)
-            # leaf centre offset from hub
-            lx = cx + math.cos(a) * hw * 0.42
-            ly = cy + math.sin(a) * hh * 0.42
-            # draw small oval
-            canvas.create_oval(
-                lx - hw*lr*0.48, ly - hh*lh*0.55,
-                lx + hw*lr*0.48, ly + hh*lh*0.55,
-                fill=fill, outline=outline, width=1)
-            # connecting petiole
-            canvas.create_line(cx, cy, lx, ly,
-                                fill=fill, width=max(1, int(W*0.03)))
-
-    elif s == "tomato":
-        # Pinnate compound: central rachis + 4 pairs of leaflets + terminal
-        import math
-        # rachis
-        rect(cx-hw*0.04, my+hh*0.30, cx+hw*0.04, H-my)
-        # terminal leaflet
-        canvas.create_oval(cx-hw*0.28, my, cx+hw*0.28, my+hh*0.55,
-                           fill=fill, outline=outline)
-        # lateral leaflets — 3 pairs decreasing in size
-        for i, (yoff, xoff, lw, lh, flip) in enumerate([
-            (0.45, 0.38, 0.25, 0.32, 1),
-            (0.70, 0.40, 0.22, 0.28, 1),
-            (0.90, 0.32, 0.16, 0.22, 1),
-        ]):
-            for side in [-1, 1]:
-                lx = cx + side * hw * xoff
-                ly = my + hh * yoff
-                canvas.create_oval(lx - hw*lw, ly - hh*lh*0.55,
-                                   lx + hw*lw, ly + hh*lh*0.45,
-                                   fill=fill, outline=outline, width=1)
-
-    elif s == "soybean":
-        # Trifoliate: 3 oval leaflets on short petiolules
-        import math
-        # central petiole stub
-        rect(cx-hw*0.03, cy+hh*0.15, cx+hw*0.03, H-my)
-        # terminal leaflet (top)
-        canvas.create_oval(cx-hw*0.42, my, cx+hw*0.42, my+hh*0.80,
-                           fill=fill, outline=outline, width=1)
-        # two lateral leaflets
-        for side in [-1, 1]:
-            lx = cx + side * hw * 0.52
-            ly = cy + hh * 0.05
-            canvas.create_oval(lx-hw*0.38, ly-hh*0.50,
-                               lx+hw*0.38, ly+hh*0.50,
-                               fill=fill, outline=outline, width=1)
-
-    elif s == "sunflower":
-        # Broad cordate with serrated edge — approximate with large cordate + notches
-        # Main body
-        poly(cx, my,
-             cx+hw*0.55, my+hh*0.20,
-             cx+hw*0.92, cy-hh*0.10,
-             cx+hw*0.88, cy+hh*0.40,
-             cx+hw*0.55, H-my,
-             cx, H-my*0.70,
-             cx-hw*0.55, H-my,
-             cx-hw*0.88, cy+hh*0.40,
-             cx-hw*0.92, cy-hh*0.10,
-             cx-hw*0.55, my+hh*0.20)
-        # Serration notches on right side (simplified)
-        for yi in [0.25, 0.45, 0.65]:
-            nx = cx + hw * 0.92
-            ny = cy - hh * 0.10 + (hh * 0.50) * yi
-            canvas.create_oval(nx-hw*0.06, ny-hh*0.05,
-                               nx+hw*0.06, ny+hh*0.05,
-                               fill=canvas["bg"], outline=canvas["bg"])
-
-    elif s in ("tobacco", "nicotiana", "tobacconicotiana"):
-        # Large oval/elliptic, slightly pointed tip
-        poly(cx, my*0.6,
-             cx+hw*0.50, my+hh*0.25,
-             cx+hw*0.92, cy,
-             cx+hw*0.80, cy+hh*0.55,
-             cx+hw*0.35, H-my,
-             cx, H-my*0.75,
-             cx-hw*0.35, H-my,
-             cx-hw*0.80, cy+hh*0.55,
-             cx-hw*0.92, cy,
-             cx-hw*0.50, my+hh*0.25)
-
-    elif s == "cassava":
-        # Palmate: 5-7 deep lobes radiating from centre
-        import math
-        # Draw 7 lanceolate lobes
-        for i in range(7):
-            ang = math.radians(-90 + i * (180 / 6))
-            lx = cx + math.cos(ang) * hw * 0.85
-            ly = cy + math.sin(ang) * hh * 0.85
-            # lobe as narrow oval
-            canvas.create_oval(lx-hw*0.14, ly-hh*0.30,
-                               lx+hw*0.14, ly+hh*0.30,
-                               fill=fill, outline=outline, width=1)
-            canvas.create_line(cx, cy, lx, ly,
-                                fill=fill, width=max(1, int(W*0.04)))
-        # centre hub
-        canvas.create_oval(cx-hw*0.12, cy-hh*0.12,
-                           cx+hw*0.12, cy+hh*0.12,
-                           fill=fill, outline=outline)
-
-    elif s == "cotton":
-        # 3-5 pointed lobes, maple-like
-        poly(cx, my,
-             cx+hw*0.28, cy-hh*0.30,
-             cx+hw*0.90, cy-hh*0.15,
-             cx+hw*0.55, cy+hh*0.10,
-             cx+hw*0.80, H-my,
-             cx+hw*0.20, cy+hh*0.45,
-             cx, H-my*0.60,
-             cx-hw*0.20, cy+hh*0.45,
-             cx-hw*0.80, H-my,
-             cx-hw*0.55, cy+hh*0.10,
-             cx-hw*0.90, cy-hh*0.15,
-             cx-hw*0.28, cy-hh*0.30)
-
-    elif s == "grape":
-        # Deeply 5-lobed, sinuses between lobes
-        poly(cx, my,
-             cx+hw*0.42, cy-hh*0.55,
-             cx+hw*0.90, cy-hh*0.25,
-             cx+hw*0.60, cy+hh*0.05,
-             cx+hw*0.88, cy+hh*0.55,
-             cx+hw*0.30, cy+hh*0.40,
-             cx+hw*0.18, H-my,
-             cx, H-my*0.70,
-             cx-hw*0.18, H-my,
-             cx-hw*0.30, cy+hh*0.40,
-             cx-hw*0.88, cy+hh*0.55,
-             cx-hw*0.60, cy+hh*0.05,
-             cx-hw*0.90, cy-hh*0.25,
-             cx-hw*0.42, cy-hh*0.55)
-
-    elif s in ("commonbean", "bean"):
-        # Broad cordate-ovate
-        poly(cx, my,
-             cx+hw*0.60, my+hh*0.15,
-             cx+hw*0.92, cy,
-             cx+hw*0.78, cy+hh*0.55,
-             cx+hw*0.30, H-my,
-             cx, H-my*0.80,
-             cx-hw*0.30, H-my,
-             cx-hw*0.78, cy+hh*0.55,
-             cx-hw*0.92, cy,
-             cx-hw*0.60, my+hh*0.15)
-
-    elif s == "cucumber":
-        # Broad pentagonal with shallow lobes and serrated edge
-        poly(cx, my,
-             cx+hw*0.48, my+hh*0.10,
-             cx+hw*0.90, cy-hh*0.20,
-             cx+hw*0.82, cy+hh*0.35,
-             cx+hw*0.50, H-my,
-             cx, H-my*0.82,
-             cx-hw*0.50, H-my,
-             cx-hw*0.82, cy+hh*0.35,
-             cx-hw*0.90, cy-hh*0.20,
-             cx-hw*0.48, my+hh*0.10)
-
-    elif s == "potato":
-        # Pinnate compound (similar to tomato, fewer leaflets)
-        import math
-        rect(cx-hw*0.04, my+hh*0.20, cx+hw*0.04, H-my)
-        # terminal leaflet
-        canvas.create_oval(cx-hw*0.32, my, cx+hw*0.32, my+hh*0.50,
-                           fill=fill, outline=outline)
-        # 2 pairs lateral
-        for i, (yoff, xoff, lw, lh) in enumerate([
-            (0.40, 0.38, 0.22, 0.28),
-            (0.68, 0.35, 0.18, 0.22),
-        ]):
-            for side in [-1, 1]:
-                lx = cx + side * hw * xoff
-                ly = my + hh * yoff
-                canvas.create_oval(lx-hw*lw, ly-hh*lh*0.55,
-                                   lx+hw*lw, ly+hh*lh*0.55,
-                                   fill=fill, outline=outline, width=1)
-
-    elif s == "pepper":
-        # Smooth ovate, pointed tip — clean simple shape
-        poly(cx, my*0.5,
-             cx+hw*0.48, my+hh*0.28,
-             cx+hw*0.88, cy+hh*0.05,
-             cx+hw*0.70, cy+hh*0.60,
-             cx+hw*0.28, H-my,
-             cx, H-my*0.80,
-             cx-hw*0.28, H-my,
-             cx-hw*0.70, cy+hh*0.60,
-             cx-hw*0.88, cy+hh*0.05,
-             cx-hw*0.48, my+hh*0.28)
-
-    elif s == "lettuce":
-        # Broad, ruffled/wavy edge — approximate with wide obovate + bumpy outline
-        poly(cx, my*0.8,
-             cx+hw*0.38, my,
-             cx+hw*0.72, my+hh*0.18,
-             cx+hw*0.55, my+hh*0.38,
-             cx+hw*0.90, cy-hh*0.05,
-             cx+hw*0.75, cy+hh*0.28,
-             cx+hw*0.92, cy+hh*0.55,
-             cx+hw*0.58, H-my,
-             cx+hw*0.25, H-my*0.75,
-             cx, H-my*0.60,
-             cx-hw*0.25, H-my*0.75,
-             cx-hw*0.58, H-my,
-             cx-hw*0.92, cy+hh*0.55,
-             cx-hw*0.75, cy+hh*0.28,
-             cx-hw*0.90, cy-hh*0.05,
-             cx-hw*0.55, my+hh*0.38,
-             cx-hw*0.72, my+hh*0.18,
-             cx-hw*0.38, my)
-
-    else:
-        # fallback ellipse
-        oval(mx, my, W-mx, H-my)
-
-
-# =============================================================================
-# Shared gallery builder
-# =============================================================================
 
 def _build_gallery(parent, app, shapes, draw_fn, cols=GALLERY_COLS):
     """Build a grid of shape thumbnails with radio buttons."""
@@ -545,8 +103,14 @@ def build(app, tab) -> None:
     main.grid_rowconfigure(0, weight=1)
 
     # ── COLUMN 0: Options ────────────────────────────────────────────────────
-    opts = ttk.Frame(main)
-    opts.grid(row=0, column=0, sticky="ns", padx=(0, 8), pady=4)
+    sidebar = ttk.Frame(main)
+    sidebar.grid(row=0, column=0, sticky='nsew', padx=(0, 8), pady=4)
+    action_footer = ttk.Frame(sidebar, padding=4)
+    action_footer.pack(side='bottom', fill='x')
+    options_region = ScrollRegion(sidebar, padding=4)
+    options_region.canvas.configure(width=260)
+    options_region.pack(fill='both', expand=True)
+    opts = options_region.content
 
     # Shared state
     app._leaf_shape_canvases = {}
@@ -616,9 +180,22 @@ def build(app, tab) -> None:
                                            font=("Helvetica", 10, "bold"))
     app._selected_shape_label.pack(side="left")
 
-    ttk.Button(ctrl, text="▶ Preview",
-               command=app._preview_leaf_completion,
-               style="Accent.TButton").pack(fill="x", pady=(0, 4))
+    app.leaf_fit_area_cost = tk.DoubleVar(value=0.6)
+    app.leaf_fit_growth_limit = tk.DoubleVar(value=50.)
+    app._leaf_fit_status = tk.StringVar(value='Fits visible tissue while penalizing extra area. Original pixels are kept.')
+    for label, variable, low, high, step in (
+            ('Added-area cost', app.leaf_fit_area_cost, .05, 5, .1),
+            ('Max auto-added %', app.leaf_fit_growth_limit, 0, 200, 5)):
+        row = ttk.Frame(ctrl); row.pack(fill='x', pady=3)
+        ttk.Label(row, text=label).pack(side='left')
+        ttk.Spinbox(row, textvariable=variable, from_=low, to=high, increment=step, width=7).pack(side='right')
+    ttk.Label(ctrl, textvariable=app._leaf_fit_status, wraplength=225, style='Muted.TLabel').pack(fill='x', pady=4)
+    ttk.Label(ctrl, text='Species are stylized priors, not learned anatomy. Arabidopsis is one leaf + petiole; '
+              'Tomato/Potato/Soybean are compound leaves.', wraplength=225, style='Muted.TLabel').pack(fill='x', pady=4)
+
+    app._leaf_preview_btn = ttk.Button(action_footer, text="▶ Preview",
+               command=app._preview_leaf_completion, style="Accent.TButton")
+    app._leaf_preview_btn.pack(fill="x", pady=(0, 4))
 
     size_row = ttk.Frame(ctrl)
     size_row.pack(fill="x", pady=(0, 4))
@@ -640,12 +217,12 @@ def build(app, tab) -> None:
                                      state="disabled")
     app._leaf_edit_btn.pack(fill="x", pady=(0, 4))
 
-    app._leaf_update_btn = ttk.Button(ctrl, text="✓ Update Mask",
+    app._leaf_update_btn = ttk.Button(action_footer, text="✓ Update Mask",
                                        command=app._apply_leaf_completion,
                                        state="disabled")
     app._leaf_update_btn.pack(fill="x", pady=(0, 4))
 
-    ttk.Button(ctrl, text="✗ Cancel",
+    ttk.Button(action_footer, text="✗ Cancel",
                command=app._cancel_leaf_completion).pack(fill="x")
 
     ttk.Label(opts, text="Select mask → Pick shape → Preview → Update",

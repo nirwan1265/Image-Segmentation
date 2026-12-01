@@ -22,6 +22,33 @@ Use **Focus canvas** to temporarily hide the docks. Advanced adjustment and
 inference sections expand on demand; hiding them does not disable their
 values. Mask selections persist when switching to completion/unfolding.
 
+### Bounded Leaf Shape Fitting
+
+Leaf Completion now searches translation, rotation and independent width/
+length scales for the chosen template. **Added-area cost** (default 0.6)
+penalizes excess growth; **Max auto-added %** (default 50%) limits automatic
+additions relative to the current mask area, including a native-resolution
+check. Increase the cost/lower the cap for more conservative fits. The search
+is bounded/deterministic, not a guarantee of a global optimum or true anatomy.
+
+All Crop Species have actual stylized templates, and gallery icons use the
+same raster definitions as the fitter. Arabidopsis means a single blade plus
+petiole; Barley means one blade. Tomato/Potato/Soybean are compound-leaf
+priors; choose an Ovate/Elliptical geometric form for an isolated leaflet.
+These priors are neither traced specimens nor learned species recognition.
+
+Original foreground is preserved in preview, manual contour editing and
+application. Explicit manual resizing/moving/rotation/editing can exceed the
+automatic growth cap, but cannot erase original pixels. Fitted geometry is
+cached for interactive adjustments; new disconnected template islands are
+discarded. Controls scroll in the options sidebar while Preview/Update/Cancel
+stay pinned below it. Apply recomputes area and
+bounds, records inferred pixels as estimated, supports Undo, and rejects stale
+previews. Predicted-pixel mask export keeps observed color measurements
+separate from inferred geometry. No model/dependency/environment changes.
+
+Implementation and verification: [leaf shape fitting log](../docs/LEAF_SHAPE_FITTING.md).
+
 ### Optional Reviewed Text Names
 
 Setup now includes **Text labels (optional)**, off by default per image. With
@@ -390,9 +417,10 @@ app/
 │   # focus mode, document metadata, region inspector, quick guide
 │
 ├── tab_train.py             ← Training panel › "Train Custom Model" tab
-├── tab_leaf_completion.py   ← Training panel › "Leaf Completion" tab
+├── tab_leaf_completion.py   ← Leaf Completion workspace
 │   #   shape galleries: Geometric Shapes (Ovate, Lanceolate, …)
 │   #                    Crop Species (Maize, Tomato, …)
+├── leaf_shape_fitting.py    ← shared template rasters, bounded fit, safe mask application
 ├── tab_leaf_unfolding.py    ← Training panel › "Leaf Unfolding" tab
 │   #   mirrors the folded mask across an auto-detected fold line
 ├── color_filter.py          ← colour-based mask filter
