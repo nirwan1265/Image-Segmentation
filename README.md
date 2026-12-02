@@ -62,7 +62,12 @@ authenticated HPC session and verification of site resources.
 **Start here:** [Root label review, server installation, transfer, Slurm,
 previews and resume guide](docs/ROOT_TRAINING_HPC.md). The root/HPC source is
 published in Git; datasets, reviewed labels, job kits, environments and weights
-remain local assets and must be transferred separately. Root training does
+remain local assets and must be transferred separately. One explicit exception
+is the attributed [48-mask unreviewed starter](examples/root_pilot/README.md).
+With original images already on the server, `python hpc/install_root_pilot.py`
+creates `root_dataset/manifest.json` and the `hpc_job/` configuration/script
+without overwriting existing work. It does not approve labels or submit jobs.
+Root training does
 **not** require SAM2 or `sam2_bundle.pt`.
 
 The desktop interface is organized like an image editor, with the scientific

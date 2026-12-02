@@ -12,16 +12,24 @@ DEFAULT_REMOTE = '/share/maize/ntanduk/plantsegmenter'
 DEFAULT_ENV = '/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu'
 
 
-def export_job(destination, *, work, source_root=None, remote_root=DEFAULT_REMOTE,
+def export_job(destination, *, work, source_root=None, **options):
+    """App export remains gated by reviewed labels, including content hashes."""
+    reviewed_entries(work, source_root=source_root)
+    return write_job_template(destination, **options)
+
+
+def write_job_template(destination, *, remote_root=DEFAULT_REMOTE,
                remote_env=DEFAULT_ENV,
                remote_source=None, remote_work=None, remote_run=None,
                partition='gpu_partners', qos='short_gpu', gres='gpu:rtx_6000_pro:1',
                time_limit='01:55:00', steps=1000, tile=512, batch=2, lr=.0001,
                preview_every=100, preview_count=3, connectivity_weight=.2,
                arch='unet_resnet34', seed=0, resume=False):
-    # Exporting a job is gated by reviewed, unchanged labels, not by GPU presence
-    # on the laptop. Original images are rebased on the server, not copied here.
-    _, approved = reviewed_entries(work, source_root=source_root)
+    """Write files only. The Slurm preflight/trainer still require reviewed labels.
+
+    Used by the starter installer before review; it never starts a process or
+    marks labels approved. The app's export_job verifies labels before calling.
+    """
     for value in (remote_root, remote_env, remote_source, remote_work, remote_run):
         if value is not None and (not str(value).startswith('/') or
                 not re.fullmatch(r'/[A-Za-z0-9_./-]+', str(value)) or '..' in PurePosixPath(value).parts):
@@ -86,7 +94,7 @@ srun --kill-on-bad-exit=1 "$PY" -u app/root_trainer.py --config "$PROJECT/hpc_jo
     for name in ('setup_root_env.sh', 'check_root_gpu.py'):
         (destination/name).write_text((setup_source/name).read_text())
     (destination/'README.txt').write_text(
-        f'ROOT GPU JOB KIT - {len(approved)} reviewed images\n\n'
+        'ROOT GPU JOB FILES - review preflight is mandatory before training\n\n'
         f'1. Copy the current app/ and hpc/ source plus requirements-root-hpc.txt to {root}.\n'
         f'2. Copy original root_images/ to {config["source_root"]}.\n'
         f'3. Copy the reviewed label workspace (manifest.json + masks/) to {config["work"]}.\n'

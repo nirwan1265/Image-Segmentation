@@ -129,6 +129,49 @@ the individual remote paths via `root_hpc.export_job`.
 
 ## 3. Clone the Code and Transfer Your Data
 
+### Missing the Pilot and Job Files After Cloning?
+
+The initial source-only release did not contain the locally generated pilot
+or job kit. As of 2026-12-02, an attributed, portable **unreviewed** starter is
+published under `examples/root_pilot/` (48 derived mask PNGs, about 10 MB total;
+each file under 1 MB). Original images and trained weights are not included.
+
+If your original image collections are already under `root_images/`, run in
+the activated root environment on the SERVER:
+
+```bash
+cd /share/maize/ntanduk/plantsegmenter
+git pull --ff-only
+python hpc/install_root_pilot.py
+ls root_dataset/manifest.json hpc_job/root_train.json hpc_job/train_roots.slurm
+```
+
+This verifies the source images against proposal hashes, creates a working
+manifest/masks under `root_dataset/`, and generates the job configuration and
+Slurm script under `hpc_job/`. It rebases paths to this checkout and uses the
+usrapps environment prefix. It refuses to overwrite either existing folder.
+It does NOT approve masks, change environments or submit training. The trainer
+still requires reviewed labels in every split. Published proposals are under
+CC BY 4.0 with attribution in `examples/root_pilot/NOTICE.md`; they are not
+expert masks or independently validated ground truth.
+
+For a headless server, review the existing local pilot in the Mac app and copy
+that working folder back, from your MAC terminal:
+
+```bash
+cd /Users/nirwantandukar/Documents/Github/Image-Segmentation
+rsync -av root_dataset/ ntanduk@login.hpc.ncsu.edu:/share/maize/ntanduk/plantsegmenter/root_dataset/
+```
+
+Do not review/edit `examples/root_pilot/` itself. Working labels and job kits
+stay ignored, so updating source code cannot overwrite your corrections.
+The starter addition passed all 35 root-workflow tests, including source hash
+validation, no-overwrite behavior and preservation of the review gate. Its
+installation was also checked against all 48 real source images in a temporary
+workspace; no real labels were approved and no server job was submitted.
+
+### Fresh Installation and Other Data
+
 The root/HPC code is published in the GitHub repository. It does NOT include
 the root images, local reviewed labels, generated Slurm kits, Conda environment
 or model checkpoints. Those remain ignored assets. **SAM2 and its bundle are
