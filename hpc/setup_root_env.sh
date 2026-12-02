@@ -2,10 +2,15 @@
 # Run once on a network-enabled setup/login node, never in BioDesignGPT/base.
 set -euo pipefail
 PROJECT=${1:-/share/maize/ntanduk/plantsegmenter}
-PREFIX="$PROJECT/conda-env"
+PREFIX=${2:-${PLANTSEG_ENV:-/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu}}
+case "$PREFIX" in
+  /*) ;;
+  *) echo "Use an absolute Conda environment prefix." >&2; exit 2 ;;
+esac
+if [ "$PREFIX" = / ]; then echo "Do not install into the filesystem root." >&2; exit 2; fi
 test -f "$PROJECT/requirements-root-hpc.txt" || { echo "Copy the project source/requirements first." >&2; exit 2; }
 if [ -e "$PREFIX" ]; then
-  echo "Refusing to overwrite $PREFIX. Use its Python, or choose a new project directory." >&2
+  echo "Refusing to overwrite $PREFIX. Use its Python, or pass a new prefix as the second argument." >&2
   exit 2
 fi
 command -v conda >/dev/null || { echo "Load your site's Conda/Miniforge module first." >&2; exit 2; }

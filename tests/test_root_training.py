@@ -16,7 +16,7 @@ import torch
 
 from root_dataset import (atomic_json, child, collection_and_group, load_manifest,
                           prepare_dataset, reviewed_entries, save_review)
-from root_hpc import export_job
+from root_hpc import DEFAULT_ENV, export_job
 from root_model import build_model, load_model, predict_tiled, segmentation_loss, starts
 from root_trainer import RootPatches, train
 
@@ -202,6 +202,9 @@ class RootHPCTests(unittest.TestCase):
             self.assertNotIn(str(root),json.dumps(c))
             script=(kit/'train_roots.slurm').read_text()
             self.assertIn('#SBATCH --gres=gpu:rtx_6000_pro:1',script)
+            self.assertIn(DEFAULT_ENV,script)
+            self.assertEqual(c['environment_prefix'],DEFAULT_ENV)
+            self.assertNotIn('$PROJECT/conda-env',script)
             self.assertIn('srun --kill-on-bad-exit=1',script)
             self.assertIn('--signal=USR1@120',script)
             self.assertNotIn('biodes-gpu',script)
@@ -213,8 +216,42 @@ class RootHPCTests(unittest.TestCase):
             root=Path(tmp);source,work,data=fixtures(root)
             with self.assertRaisesRegex(ValueError,'Approve'):export_job(root/'kit',work=work)
             approve_all(work,data,source)
-            for options in ({'gres':'gpu:1\necho bad'},{'remote_root':'/tmp/../bad'},{'time_limit':'2; echo bad'}):
+            for options in ({'gres':'gpu:1\necho bad'},{'remote_root':'/tmp/../bad'},
+                            {'remote_env':'/tmp/env\necho bad'},{'time_limit':'2; echo bad'}):
                 with self.assertRaises(ValueError):export_job(root/'kit',work=work,**options)
+
+    def test_custom_environment_is_separate_from_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,work,data=fixtures(root);approve_all(work,data,source)
+            c=export_job(root/'kit',work=work,remote_env='/usr/local/usrapps/maize/ntanduk/custom-root-env')
+            script=(root/'kit/train_roots.slurm').read_text()
+            self.assertIn('ENV_PREFIX="${PLANTSEG_ENV:-/usr/local/usrapps/maize/ntanduk/custom-root-env}"',script)
+            self.assertEqual(c['environment_prefix'],'/usr/local/usrapps/maize/ntanduk/custom-root-env')
+            self.assertIn(c['environment_prefix'],(root/'kit/README.txt').read_text())
+            subprocess.run(['bash','-n',str(root/'kit/train_roots.slurm')],check=True)
+
+    def test_setup_honors_separate_prefix_without_real_installation(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);project=root/'shared-project';project.mkdir()
+            (project/'requirements-root-hpc.txt').write_text('# mocked setup\n')
+            prefix=root/'usrapps'/'root-gpu';bin_dir=root/'mock-bin';bin_dir.mkdir()
+            conda=bin_dir/'conda'
+            conda.write_text(f'#!{sys.executable}\nimport os,sys\nfrom pathlib import Path\n'
+                             'prefix=Path(sys.argv[sys.argv.index("--prefix")+1]);(prefix/"bin").mkdir(parents=True)\n'
+                             'p=prefix/"bin/python"\n'
+                             'p.write_text("#!/bin/sh\\nprintf \'%s\\\\n\' \\"$*\\" >> \\"$SETUP_LOG\\"\\n")\n'
+                             'p.chmod(0o755)\n')
+            conda.chmod(0o755)
+            env=dict(os.environ,PATH=str(bin_dir)+os.pathsep+os.environ['PATH'],SETUP_LOG=str(root/'pip.log'))
+            script=Path(__file__).resolve().parents[1]/'hpc/setup_root_env.sh'
+            result=subprocess.run(['bash',str(script),str(project),str(prefix)],env=env,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertTrue((prefix/'bin/python').is_file());self.assertFalse((project/'conda-env').exists())
+            self.assertIn(str(prefix),result.stdout)
+            self.assertIn('torch==2.11.0',(root/'pip.log').read_text())
+            again=subprocess.run(['bash',str(script),str(project),str(prefix)],env=env,capture_output=True,text=True)
+            self.assertNotEqual(again.returncode,0);self.assertIn('Refusing to overwrite',again.stderr)
 
 
 if __name__=='__main__':unittest.main()

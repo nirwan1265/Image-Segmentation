@@ -52,6 +52,8 @@ root segmentation, not hidden topology recovery or validated root tracing.
 
 The new `hpc/setup_root_env.sh` creates a separate Conda prefix and matched
 CUDA PyTorch/torchvision pair, without touching base or `biodes-gpu`.
+The default environment is `/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu`;
+the code, datasets and results remain under `/share/maize/ntanduk/plantsegmenter`.
 `hpc/check_root_gpu.slurm` tests actual GPU kernels before a training job.
 The GUI can stay on your Mac; the server trainer is headless. Exporting a kit
 does not submit a job. Server installation/GPU execution still require your

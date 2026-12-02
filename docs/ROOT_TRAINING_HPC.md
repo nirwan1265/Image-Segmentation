@@ -105,6 +105,7 @@ Default Slurm fields reproduce the user's allocation example:
 
 ```text
 Server project: /share/maize/ntanduk/plantsegmenter
+Conda prefix: /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
 Partition: gpu_partners
 QOS: short_gpu
 GRES: gpu:rtx_6000_pro:1
@@ -185,8 +186,8 @@ On the SERVER, after loading the site's Conda/Miniforge module if needed:
 
 ```bash
 cd /share/maize/ntanduk/plantsegmenter
-bash hpc/setup_root_env.sh "$PWD"
-conda activate /share/maize/ntanduk/plantsegmenter/conda-env
+bash hpc/setup_root_env.sh "$PWD" /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
+conda activate /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
 python -m pip check
 ```
 
@@ -194,6 +195,26 @@ The setup script creates a NEW prefix, refuses to overwrite an existing one,
 and uses its absolute Python for every pip command. It does not update base,
 the existing `biodes-gpu` environment, SAM2, or YOLO. Installation requires
 network access and available quota; run on the site's approved setup node.
+
+The environment belongs under `/usr/local/usrapps/maize/ntanduk`, NOT in the
+shared data directory. The app's **Server Conda prefix** field controls the
+Python path in newly exported training jobs. The setup script accepts that
+prefix as its second argument (or `PLANTSEG_ENV`); the GPU probe and training
+jobs also honor `PLANTSEG_ENV` and an explicit `PLANTSEG_PY` Python override.
+An arbitrary custom-prefix setup does not rewrite existing job kits: set the
+same field when exporting, or provide the matching environment override.
+
+If an older job kit still points to `$PROJECT/conda-env/bin/python`, regenerate
+it in the updated app. Alternatively, submit it with an explicit override:
+
+```bash
+export PLANTSEG_PY=/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu/bin/python
+sbatch hpc_job/train_roots.slurm
+```
+
+No existing environment is moved or deleted. This location correction was
+made on 2026-12-02 and verified by all 29 root-workflow tests, including a
+mocked setup that checks the separate prefix without installing packages.
 
 It installs Python 3.11/Tk, the matched PyTorch 2.11.0 / torchvision 0.26.0
 CUDA 12.8 wheels, and `requirements-root-hpc.txt`. This uses headless OpenCV

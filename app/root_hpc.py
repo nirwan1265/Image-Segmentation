@@ -9,9 +9,11 @@ from root_dataset import atomic_json, reviewed_entries
 
 
 DEFAULT_REMOTE = '/share/maize/ntanduk/plantsegmenter'
+DEFAULT_ENV = '/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu'
 
 
 def export_job(destination, *, work, source_root=None, remote_root=DEFAULT_REMOTE,
+               remote_env=DEFAULT_ENV,
                remote_source=None, remote_work=None, remote_run=None,
                partition='gpu_partners', qos='short_gpu', gres='gpu:rtx_6000_pro:1',
                time_limit='01:55:00', steps=1000, tile=512, batch=2, lr=.0001,
@@ -20,7 +22,7 @@ def export_job(destination, *, work, source_root=None, remote_root=DEFAULT_REMOT
     # Exporting a job is gated by reviewed, unchanged labels, not by GPU presence
     # on the laptop. Original images are rebased on the server, not copied here.
     _, approved = reviewed_entries(work, source_root=source_root)
-    for value in (remote_root, remote_source, remote_work, remote_run):
+    for value in (remote_root, remote_env, remote_source, remote_work, remote_run):
         if value is not None and (not str(value).startswith('/') or
                 not re.fullmatch(r'/[A-Za-z0-9_./-]+', str(value)) or '..' in PurePosixPath(value).parts):
             raise ValueError('Server paths must be absolute Linux paths without spaces or shell syntax.')
@@ -41,7 +43,7 @@ def export_job(destination, *, work, source_root=None, remote_root=DEFAULT_REMOT
                   run_dir=remote_run or root+'/root_runs/pilot', steps=steps, tile=tile, batch=batch,
                   lr=lr, preview_every=preview_every, preview_count=preview_count,
                   connectivity_weight=connectivity_weight, arch=arch, seed=seed,
-                  device='cuda:0', amp=True, resume=bool(resume))
+                  device='cuda:0', amp=True, resume=bool(resume), environment_prefix=str(remote_env))
     destination = Path(destination).resolve()
     if destination.exists() and any(destination.iterdir()):
         raise ValueError('Choose a new empty job-kit folder.')
@@ -65,7 +67,8 @@ def export_job(destination, *, work, source_root=None, remote_root=DEFAULT_REMOT
     body = f'''
 set -euo pipefail
 PROJECT={shlex.quote(root)}
-PY="${{PLANTSEG_PY:-$PROJECT/conda-env/bin/python}}"
+ENV_PREFIX="${{PLANTSEG_ENV:-{remote_env}}}"
+PY="${{PLANTSEG_PY:-$ENV_PREFIX/bin/python}}"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS="${{SLURM_CPUS_PER_TASK:-8}}" MPLBACKEND=Agg
 export HF_HOME="$PROJECT/cache/huggingface" TORCH_HOME="$PROJECT/cache/torch"
@@ -88,7 +91,8 @@ srun --kill-on-bad-exit=1 "$PY" -u app/root_trainer.py --config "$PROJECT/hpc_jo
         f'2. Copy original root_images/ to {config["source_root"]}.\n'
         f'3. Copy the reviewed label workspace (manifest.json + masks/) to {config["work"]}.\n'
         f'4. Copy this kit to {root}/hpc_job (the fixed config path used by the job).\n'
-        f'5. On the login node: cd {root}; mkdir -p logs; bash hpc/setup_root_env.sh {root}\n'
+        f'5. On the login node: cd {root}; mkdir -p logs; bash hpc/setup_root_env.sh {root} {remote_env}\n'
+        f'   Activate: conda activate {remote_env}\n'
         '6. Submit: sbatch hpc_job/train_roots.slurm\n'
         f'7. Results: {config["run_dir"]}. Copy back best.pth, preview.png, status.json, metrics.csv.\n'
         '8. Open Model training > Roots / HPC in the local app to view results/predict.\n\n'

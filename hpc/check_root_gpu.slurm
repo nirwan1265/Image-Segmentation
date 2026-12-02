@@ -11,7 +11,8 @@
 #SBATCH --time=00:10:00
 set -euo pipefail
 PROJECT=${PLANTSEG_ROOT:-/share/maize/ntanduk/plantsegmenter}
+ENV_PREFIX=${PLANTSEG_ENV:-/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu}
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 cd "$PROJECT"
 nvidia-smi
-"${PLANTSEG_PY:-$PROJECT/conda-env/bin/python}" hpc/check_root_gpu.py
+"${PLANTSEG_PY:-$ENV_PREFIX/bin/python}" hpc/check_root_gpu.py

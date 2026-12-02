@@ -19,7 +19,7 @@ from compute_devices import resolve_device
 from device_widgets import DeviceDropdown
 from root_dataset import (digest, entry_paths, load_manifest, prepare_dataset,
                           reviewed_entries, save_review)
-from root_hpc import DEFAULT_REMOTE, export_job
+from root_hpc import DEFAULT_ENV, DEFAULT_REMOTE, export_job
 from workspace_ui import Disclosure, FlowRow
 
 
@@ -183,6 +183,7 @@ class RootTrainingPanel:
         self.work = tk.StringVar(value=str(project/'root_dataset'))
         self.run = tk.StringVar(value=str(project/'root_runs/pilot'))
         self.remote = tk.StringVar(value=DEFAULT_REMOTE)
+        self.remote_env = tk.StringVar(value=DEFAULT_ENV)
         self.partition = tk.StringVar(value='gpu_partners'); self.qos = tk.StringVar(value='short_gpu')
         self.gres = tk.StringVar(value='gpu:rtx_6000_pro:1'); self.walltime = tk.StringVar(value='01:55:00')
         self.limit = tk.IntVar(value=48); self.threshold = tk.IntVar(value=205)
@@ -241,11 +242,12 @@ class RootTrainingPanel:
                   'No largest-component filter or automatic removal of small roots.',wraplength=800).grid(row=5,column=0,columnspan=4,sticky='ew',pady=6)
         hpc=Disclosure(f,'Server / Slurm settings',opened=True);hpc.grid(row=10,column=0,columnspan=3,sticky='ew',pady=8)
         hpc.body.columnconfigure(1,weight=1)
-        for row,label,var in ((0,'Server project path',self.remote),(1,'Partition',self.partition),(2,'QOS',self.qos),(3,'GPU resource (GRES)',self.gres),(4,'Wall time',self.walltime)):
+        for row,label,var in ((0,'Server project path',self.remote),(1,'Server Conda prefix',self.remote_env),
+                             (2,'Partition',self.partition),(3,'QOS',self.qos),(4,'GPU resource (GRES)',self.gres),(5,'Wall time',self.walltime)):
             ttk.Label(hpc.body,text=label).grid(row=row,column=0,sticky='w')
             ttk.Entry(hpc.body,textvariable=var,width=48).grid(row=row,column=1,sticky='ew',padx=6,pady=3)
         ttk.Label(hpc.body,text='Export creates files only. Transfer source/images/labels and submit sbatch yourself. '
-                  'Server training always requests CUDA; local device selection does not change it.',wraplength=820).grid(row=5,column=0,columnspan=2,sticky='ew',pady=6)
+                  'Server training always requests CUDA; local device selection does not change it.',wraplength=820).grid(row=6,column=0,columnspan=2,sticky='ew',pady=6)
         jobs=FlowRow(f);jobs.grid(row=11,column=0,columnspan=3,sticky='ew',pady=8)
         ttk.Button(jobs,text='Export Slurm job kit',command=self.export,style='Accent.TButton').pack(side='left')
         ttk.Button(jobs,text='Train locally (optional)',command=self.start_local).pack(side='left',padx=6)
@@ -320,6 +322,7 @@ class RootTrainingPanel:
             destination=filedialog.askdirectory(title='New empty Slurm job-kit folder',mustexist=False)
             if not destination:return
             kwargs=dict(work=self.work.get(),source_root=self.source.get(),remote_root=self.remote.get(),
+                        remote_env=self.remote_env.get(),
                         partition=self.partition.get(),qos=self.qos.get(),gres=self.gres.get(),time_limit=self.walltime.get(),**self.options())
             self.launch(lambda:export_job(destination,**kwargs),'exported')
         except Exception as exc:messagebox.showerror('Root HPC',str(exc))
