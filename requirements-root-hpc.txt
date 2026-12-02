@@ -1,0 +1,18 @@
+# Headless-friendly root training plus the desktop app's core imports.
+# Install the matched CUDA torch/torchvision pair FIRST using hpc/setup_root_env.sh.
+# Do not install opencv-python alongside opencv-python-headless in this environment.
+numpy>=1.24.4
+Pillow>=9.4.0
+opencv-python-headless>=4.7.0,<5
+torch>=2.5.1
+torchvision>=0.20.1
+segmentation-models-pytorch
+timm
+scipy
+matplotlib
+pandas
+hydra-core>=1.3.2
+omegaconf>=2.3
+PyYAML>=6
+tqdm>=4.66.1
+requests

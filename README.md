@@ -12,6 +12,7 @@ This project provides a desktop GUI app for:
 - Interactive leaf shape completion and mask-only completion model training
 - Automatic mask-based phenotype tables, color/shape traits, scale calibration, and CSV export
 - Optional PP-OCRv6 text review and distance-limited naming of nearby segments
+- Reviewed root-mask training with native-resolution tiles, validation previews, and exportable Slurm GPU jobs
 
 ## Main App
 
@@ -32,6 +33,35 @@ for Python 3.11, Tk, SAM2 and YOLO together, or the
 app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
+
+### Root Training and HPC - 2026-12-01
+
+**Model training > Roots / HPC** now provides a separate root workflow:
+prepare a balanced pilot from root scans/crowns, correct threshold proposals
+with zoom/pan and add/erase brushes, explicitly approve labels, then export a
+Slurm job for `/share/maize/ntanduk/plantsegmenter`. Related filename groups
+stay together across train/validation/test, and reviewed image/mask hashes are
+verified before training. Verify the guessed biological group IDs yourself.
+
+The independent root U-Net/ResNet34 uses native-resolution crops and
+BCE + Dice + approximate connectivity loss, with fixed validation previews,
+atomic best/latest checkpoints, stop and resume. It does not require SAM2,
+YOLO or pretrained downloads. Returned root models predict through overlapping
+tiles inside the app without leaf-specific cleanup filters. This is visible
+root segmentation, not hidden topology recovery or validated root tracing.
+
+The new `hpc/setup_root_env.sh` creates a separate Conda prefix and matched
+CUDA PyTorch/torchvision pair, without touching base or `biodes-gpu`.
+`hpc/check_root_gpu.slurm` tests actual GPU kernels before a training job.
+The GUI can stay on your Mac; the server trainer is headless. Exporting a kit
+does not submit a job. Server installation/GPU execution still require your
+authenticated HPC session and verification of site resources.
+
+**Start here:** [Root label review, server installation, transfer, Slurm,
+previews and resume guide](docs/ROOT_TRAINING_HPC.md). The root/HPC source is
+published in Git; datasets, reviewed labels, job kits, environments and weights
+remain local assets and must be transferred separately. Root training does
+**not** require SAM2 or `sam2_bundle.pt`.
 
 The desktop interface is organized like an image editor, with the scientific
 image at the center rather than underneath a long list of training controls.

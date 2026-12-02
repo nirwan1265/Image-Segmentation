@@ -1434,7 +1434,15 @@ class LeafSegmenterGUI:
         split.pack(fill="both", expand=True, pady=(8, 0))
         train_region = ScrollRegion(split, padding=18)
         split.add(train_region, weight=4)
-        tab_train.build(self, train_region.content)
+        training_tabs = ttk.Notebook(train_region.content)
+        training_tabs.pack(fill="both", expand=True)
+        custom_tab = ttk.Frame(training_tabs, padding=8)
+        roots_tab = ttk.Frame(training_tabs, padding=8)
+        training_tabs.add(custom_tab, text=" U-Net / YOLO ")
+        training_tabs.add(roots_tab, text=" Roots / HPC ")
+        tab_train.build(self, custom_tab)
+        from root_training_panel import RootTrainingPanel
+        self.root_training = RootTrainingPanel(self, roots_tab)
         log_frame = ttk.LabelFrame(split, text=" Run log ", padding=10)
         split.add(log_frame, weight=1)
         self.train_log = tk.Text(

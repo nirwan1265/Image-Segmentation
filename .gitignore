@@ -35,3 +35,12 @@ __pycache__/
 /Figures/All_figs.key
 /example_image/tif/
 /image_folder/E14_H14.tif
+
+# Root image collections, reviewed labels, server job kits and training runs.
+/root_images/
+/root_dataset/
+/root_runs/
+/hpc_job/
+/root_environment_freeze.txt
+/cache/
+/logs/

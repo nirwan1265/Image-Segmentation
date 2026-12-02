@@ -6,6 +6,20 @@ project root, which is kept untouched for reference.
 
 ## Workspace Layout
 
+### Roots / HPC Training
+
+The **Model training** workspace now has **U-Net / YOLO** and **Roots / HPC**
+subtabs. Roots has its own source/label/run paths, full-resolution label review
+and brushes, explicit per-image approval, group-aware splits, U-Net/ResNet34
+training, validation previews and Slurm export. It does not change SAM2/YOLO
+or leaf-model settings. Export is file generation, not remote submission.
+
+See [the full root/HPC guide](../docs/ROOT_TRAINING_HPC.md) for the independent
+server Conda environment and `/share/maize/ntanduk/plantsegmenter` layout.
+Returned root checkpoints can predict the current Segmentation image through
+overlapping tiles. They segment visible roots; root tracing/branch identity
+and biological measurement validation are not implemented by this feature.
+
 The current UI has four top-level workspaces: **Segmentation**, **Model
 training**, **Leaf completion**, and **Leaf unfolding**. Training and shape
 tools no longer occupy a permanent panel below the image.
