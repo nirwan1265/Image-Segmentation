@@ -224,8 +224,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--resume', action='store_true')
+    parser.add_argument('--run-dir', help='Override output directory, e.g. a unique Slurm job-ID run')
     args = parser.parse_args()
     c = json.loads(Path(args.config).read_text())
+    if args.run_dir: c['run_dir'] = args.run_dir
     if args.resume: c['resume'] = True
     try: train(c)
     except Exception: traceback.print_exc(); raise SystemExit(1)

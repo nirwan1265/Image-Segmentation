@@ -1,0 +1,32 @@
+{
+  "work": "/share/maize/ntanduk/plantsegmenter/root_dataset",
+  "source_root": "/share/maize/ntanduk/plantsegmenter/root_images",
+  "run_dir": "/share/maize/ntanduk/plantsegmenter/root_runs/all_aug_manual",
+  "arch": "unet_resnet34",
+  "device": "cuda:0",
+  "amp": true,
+  "resume": false,
+  "steps": 1000,
+  "tile": 512,
+  "batch": 2,
+  "lr": 0.0001,
+  "seed": 0,
+  "preview_every": 100,
+  "preview_count": 3,
+  "connectivity_weight": 0.2,
+  "augmentations": {
+    "version": 1,
+    "horizontal_flip": true,
+    "vertical_flip": true,
+    "quarter_turns": true,
+    "brightness_contrast": true,
+    "zoom": true,
+    "zoom_min": 0.9,
+    "zoom_max": 1.1,
+    "zoom_probability": 0.5,
+    "width": true,
+    "width_pixels": 1,
+    "width_probability": 0.25,
+    "width_direction": "both"
+  }
+}

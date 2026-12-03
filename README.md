@@ -71,8 +71,9 @@ See [augmentation options and HPC JSON](docs/TRAINING_WORKFLOW.md#training-augme
 
 **Ready to train on the HPC?** Follow the [all-augmentation GPU pilot recipe](docs/HPC_ALL_AUGMENTATIONS.md)
 for transferring approved labels, creating/reusing
-`/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu`, and generating a unique
-Slurm job/run with all augmentation types enabled. Earlier pilots are preserved.
+`/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu`, and submitting the plain
+`hpc/train_roots_all_aug.slurm` script with all augmentation types enabled.
+Each job uses `root_runs/all_aug_JOBID`; earlier pilots are preserved.
 
 For a **new Linux NVIDIA training environment**, run from the server project root:
 

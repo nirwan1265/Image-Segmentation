@@ -62,51 +62,28 @@ The earlier GPU probe passed on the user's RTX PRO 6000 Blackwell allocation.
 This publication does not rerun that server test; each generated Slurm script
 runs the GPU preflight before fitting.
 
-## 3. Generate A Fresh All-Augmentation Job
+## 3. Submit The Slurm Script
 
 Run from the project root in that activated server environment:
 
 ```bash
-JOB_SCRIPT=$(python - <<'PY'
-from pathlib import Path
-from uuid import uuid4
-import sys
-
-project = Path('/share/maize/ntanduk/plantsegmenter')
-sys.path.insert(0, str(project / 'app'))
-from root_hpc import export_job
-
-name = 'roots_all_aug_' + uuid4().hex[:8]
-kit = project / ('hpc_job_' + name)
-export_job(
-    kit,
-    work=project / 'root_dataset',
-    source_root=project / 'root_images',
-    remote_root=str(project),
-    remote_env='/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu',
-    remote_config=str(kit / 'root_train.json'),
-    remote_run=str(project / 'root_runs' / name),
-    steps=1000, tile=512, batch=2,
-    preview_every=100, preview_count=3,
-    connectivity_weight=0.2,
-    augmentations={
-        'horizontal_flip': True, 'vertical_flip': True,
-        'quarter_turns': True, 'brightness_contrast': True,
-        'zoom': True, 'zoom_min': 0.9, 'zoom_max': 1.1,
-        'zoom_probability': 0.5,
-        'width': True, 'width_pixels': 1,
-        'width_probability': 0.25, 'width_direction': 'both',
-    },
-)
-print(kit / 'train_roots.slurm')
-PY
-) && sbatch "$JOB_SCRIPT"
+cd /share/maize/ntanduk/plantsegmenter
+git pull --ff-only
+mkdir -p logs
+sbatch hpc/train_roots_all_aug.slurm
 ```
 
-Each invocation uses a unique job-kit and run directory, so earlier pilots are
-not overwritten. `remote_config` makes the Slurm script read this kit's JSON,
-not a stale `hpc_job/root_train.json`. Both `hpc_job_*/` and `root_runs/` are
-ignored. No environment or model weights are committed.
+This is a normal checked-in `.slurm` file, following the user's NC State
+short-GPU template, not a Python submission wrapper. It loads the CUDA module,
+uses the absolute Conda-prefix Python, runs GPU and reviewed-label preflights,
+then launches training with `srun`. Do not run it with `bash` on a login node.
+Do not override `CUDA_VISIBLE_DEVICES`; Slurm supplies the allocated devices.
+
+The tracked `hpc/root_train_all_aug.json` enables every augmentation type.
+The trainer's `--run-dir` override selects `root_runs/all_aug_JOBID`, preserving
+earlier pilots. Effective settings are saved inside that run. `root_runs/`
+remains ignored. Existing app-generated job kits also remain supported, but
+are not needed for this direct submission. No weights or environments are committed.
 
 Defaults: one `gpu:rtx_6000_pro:1` in `gpu_partners` / `short_gpu`, eight CPUs,
 96 GB RAM and a **01:55:00** wall limit. Confirm these site resources still
@@ -114,7 +91,7 @@ apply. This is a **1,000-step pilot**, not a convergence or runtime guarantee.
 The trainer uses allocated logical `cuda:0`, with AMP, validation previews every
 100 steps and atomic `best.pth` / `last.pth` checkpoints. Slurm requests a
 checkpoint-saving stop before the time limit; abrupt kills can still prevent
-a final save. Monitor with `squeue -u "$USER"` and `logs/root_JOBID.out`.
+a final save. Monitor with `squeue -u "$USER"` and `logs/root_all_aug_JOBID.out`.
 
 All augmentation **types** are enabled, not all transformations on every crop:
 flips have independent 50% chances, quarter-turns include 0 degrees, zoom has a
@@ -130,8 +107,8 @@ many training patches. Do not move held-out images into training just to use
 every image. Use fixed validation previews for tuning and independent test data
 for final evaluation. Augmentation does not add new biological samples.
 
-Look in the printed job kit's `root_train.json` for the exact run path, then
-inspect `status.json`, `metrics.csv`, `preview.png`, `best.pth` and `last.pth`.
+After Slurm prints the job ID, inspect `root_runs/all_aug_JOBID/` for
+`status.json`, `metrics.csv`, `preview.png`, `best.pth` and `last.pth`.
 For genuine changes in augmentations/data/settings use a new experiment; resume
 requires the saved contract to match. Add more carefully labelled, independent
 images if predictions expose missing root types, backgrounds or imaging conditions.
@@ -139,3 +116,9 @@ images if predictions expose missing root types, backgrounds or imaging conditio
 Local publication checks verified all 48 approvals, hashes and dimensions.
 The server check must pass after transfer too. No GPU training was submitted
 on the user's behalf during preparation of these instructions.
+
+The direct Slurm path was checked with mocked allocation/GPU commands, including
+preflight order, failed-probe stopping and login-node rejection. A tiny synthetic
+CPU CLI run verified the per-job `--run-dir` override and effective config save.
+Eleven focused direct-script/environment/resume checks passed. This is not a
+test of the current server queue or actual CUDA execution.
