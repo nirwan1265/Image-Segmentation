@@ -35,6 +35,45 @@ app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
 
+### Selectable Training Augmentation - 2026-12-03
+
+In **Model training > One foreground mask per image > Train**, the native
+tiled-U-Net now has training-only checkboxes for **left/right flips**, **up/down
+flips**, **quarter-turn rotations**, **brightness/contrast**, **gentle zoom**
+and **experimental local thickness variation**. This panel does not change
+classic U-Net, YOLO or SAM2 settings.
+
+Flips and mild appearance jitter retain their existing defaults. Rotation,
+zoom and thickness are opt-in. Zoom starts at **0.9-1.1x**, with a configurable
+chance; thickness starts at **1px displacement**, a **25%** chance and both
+thicker/thinner directions. Parameters are disabled until their option is checked.
+
+**Preview training variations (selected image)** shows reference/augmented
+images and label overlays, plus sampled scale, rotation, flips and whether the
+thickness attempt was applied, skipped or not sampled. Select an image in
+Dataset & Label Review first. This is not a learned prediction or approval.
+
+Image and mask geometry stay paired. Zoom changes the sampled field of view,
+then resamples that crop to the tile size; it does not resize saved originals.
+Thickness uses a shared local boundary-normal warp of RGB and labels, not
+mask-only erosion/dilation. It is restricted to 1-2px displacement and rejects
+component merges/splits/losses, changed hole counts and extreme area changes.
+It can still distort fine structures or tips: inspect previews, leave it off
+when unrealistic, and compare against unchanged independent validation images.
+It is not a source of validated biological diameter measurements.
+
+Selections travel into local/Slurm JSON, saved run config and checkpoint resume
+checks. Existing jobs without the new options retain the previous flips/jitter;
+old checkpoints resume with those defaults. Changing augmentation settings
+requires a new experiment rather than silently changing a resumed run. Source
+images, approved masks, calibration, validation and test data are not modified.
+See [augmentation options and HPC JSON](docs/TRAINING_WORKFLOW.md#training-augmentation).
+
+**Ready to train on the HPC?** Follow the [all-augmentation GPU pilot recipe](docs/HPC_ALL_AUGMENTATIONS.md)
+for transferring approved labels, creating/reusing
+`/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu`, and generating a unique
+Slurm job/run with all augmentation types enabled. Earlier pilots are preserved.
+
 ### Unified Training Workflow - 2026-12-03
 
 **Model training** now uses three steps for any foreground shape, not a

@@ -10,6 +10,7 @@
 /conda-envs/
 /plant-segmenter/
 /plant-segmenter-ocr/
+/plantsegmenter-gpu/
 __pycache__/
 *.py[cod]
 
@@ -41,6 +42,7 @@ __pycache__/
 /root_dataset/
 /root_runs/
 /hpc_job/
+/hpc_job_*/
 /root_environment_freeze.txt
 /cache/
 /logs/

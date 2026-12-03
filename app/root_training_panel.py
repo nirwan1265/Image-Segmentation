@@ -16,7 +16,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import cv2
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from compute_devices import resolve_device
 from device_widgets import DeviceDropdown
@@ -386,6 +386,7 @@ class RootTrainingPanel:
         self.checkpoint = tk.StringVar(); self.data = None
         self.events = queue.Queue(); self.busy = False; self.process = None; self.closed = False
         self.photo = None; self._preview_stamp = None
+        self._augmentation_preview_index = 0
         self._build(); self._poll_id = app.root.after(250, self.poll)
         self.frame.bind('<Destroy>', self.destroy, add='+')
         if (Path(self.work.get())/'manifest.json').is_file():self.reload()
@@ -440,7 +441,10 @@ class RootTrainingPanel:
                   'Connectivity guidance is optional for thin/branching targets, not required for broad shapes. '
                   'Validation uses fixed crops; test images stay held out. '
                   'No largest-component filter or automatic removal of small fragments.',wraplength=800).grid(row=5,column=0,columnspan=4,sticky='ew',pady=6)
-        hpc=Disclosure(training,'Server / Slurm settings',opened=True);hpc.grid(row=4,column=0,columnspan=3,sticky='ew',pady=8)
+        from augmentation_panel import AugmentationControls
+        self.augmentation_controls=AugmentationControls(training,self.preview_augmentations)
+        self.augmentation_controls.grid(row=4,column=0,columnspan=3,sticky='ew',pady=8)
+        hpc=Disclosure(training,'Server / Slurm settings',opened=True);hpc.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
         hpc.body.columnconfigure(1,weight=1)
         for row,label,var in ((0,'Server project path',self.remote),(1,'Server Conda prefix',self.remote_env),
                              (2,'Partition',self.partition),(3,'QOS',self.qos),(4,'GPU resource (GRES)',self.gres),(5,'Wall time',self.walltime)):
@@ -448,12 +452,12 @@ class RootTrainingPanel:
             ttk.Entry(hpc.body,textvariable=var,width=48).grid(row=row,column=1,sticky='ew',padx=6,pady=3)
         ttk.Label(hpc.body,text='Export creates files only. Transfer source/images/labels and submit sbatch yourself. '
                   'Server training always requests CUDA; local device selection does not change it.',wraplength=820).grid(row=6,column=0,columnspan=2,sticky='ew',pady=6)
-        jobs=FlowRow(training);jobs.grid(row=5,column=0,columnspan=3,sticky='ew',pady=8)
+        jobs=FlowRow(training);jobs.grid(row=6,column=0,columnspan=3,sticky='ew',pady=8)
         ttk.Button(jobs,text='Export Slurm job kit',command=self.export,style='Accent.TButton').pack(side='left')
         ttk.Button(jobs,text='Train locally (optional)',command=self.start_local).pack(side='left',padx=6)
         ttk.Button(jobs,text='Stop local training',command=self.stop).pack(side='left')
         ttk.Button(jobs,text='Refresh returned run / preview',command=self.refresh_run).pack(side='left',padx=6)
-        ttk.Label(training,textvariable=self.status,wraplength=850).grid(row=6,column=0,columnspan=3,sticky='ew',pady=6)
+        ttk.Label(training,textvariable=self.status,wraplength=850).grid(row=7,column=0,columnspan=3,sticky='ew',pady=6)
         evaluation=self.use_frame;evaluation.columnconfigure(0,weight=1)
         ttk.Label(evaluation,text='Evaluate / use a native tiled-U-Net checkpoint',style='Heading.TLabel').grid(row=0,column=0,sticky='w')
         ttk.Label(evaluation,text='Choose the returned/local run folder in Train, then refresh its fixed-validation preview. '
@@ -522,7 +526,53 @@ class RootTrainingPanel:
     def options(self):
         return dict(steps=self.steps.get(),tile=self.tile.get(),batch=self.batch.get(),lr=self.lr.get(),
                     preview_every=self.every.get(),preview_count=self.count.get(),connectivity_weight=self.connectivity.get(),
-                    arch=self.arch.get(),seed=self.seed.get(),resume=self.resume.get())
+                    arch=self.arch.get(),seed=self.seed.get(),resume=self.resume.get(),
+                    augmentations=self.augmentation_controls.settings())
+
+    def preview_augmentations(self):
+        try:
+            if hasattr(self,'reviewer') and self.reviewer.window.winfo_exists():
+                raise ValueError('Save or cancel the open label review first. Training previews use saved labels.')
+            if self.data is None:raise ValueError('Open a label workspace in Dataset & Label Review first.')
+            ids=self.tree.selection()
+            if not ids:raise ValueError('Select an image in Dataset & Label Review first.')
+            entry=dict(next(e for e in self.data['entries'] if e['id']==ids[0]))
+            work,source,data=self.work.get(),self.source.get(),dict(self.data)
+            tile,seed=self.tile.get(),self.seed.get()
+            if not 64<=tile<=2048 or tile%32 or seed<0:raise ValueError('Use tile 64-2048 (multiple of 32) and nonnegative seed.')
+            settings=self.augmentation_controls.settings();index=self._augmentation_preview_index
+            def render_sample():
+                from root_trainer import RootPatches
+                reference=RootPatches(work,data,[entry],tile,source,seed,False).sample(index)
+                augmented=RootPatches(work,data,[entry],tile,source,seed,True,settings).sample(index,with_metadata=True)
+                size=256;sheet=Image.new('RGB',(2*size,2*(size+26)),'#f0f0eb');draw=ImageDraw.Draw(sheet)
+                for row,sample in enumerate((reference,augmented)):
+                    rgb=(sample[0].permute(1,2,0).numpy()*255).clip(0,255).astype(np.uint8)
+                    mask=sample[1][0].numpy()>0;overlay=rgb.copy()
+                    overlay[mask]=(.4*overlay[mask]+.6*np.array([215,55,145])).astype(np.uint8)
+                    for col,(title,pixels) in enumerate((('image',rgb),('label overlay',overlay))):
+                        y=row*(size+26)
+                        draw.text((col*size+5,y+5),('Reference ' if row==0 else 'Augmented ')+title,fill='#183c32')
+                        sheet.paste(Image.fromarray(pixels).resize((size,size)),(col*size,y+26))
+                return sheet,entry['image'],augmented[3]
+            if not self.busy:self._augmentation_preview_index+=1
+            self.launch(render_sample,'augmentation_preview')
+        except Exception as exc:messagebox.showerror('Augmentation preview',str(exc))
+
+    def show_augmentation_preview(self,value):
+        sheet,name,info=value
+        if hasattr(self,'augmentation_window') and self.augmentation_window.winfo_exists():self.augmentation_window.destroy()
+        window=self.augmentation_window=tk.Toplevel(self.app.root)
+        window.title('Training variations - '+name)
+        photo=ImageTk.PhotoImage(sheet);label=ttk.Label(window,image=photo);label.image=photo;label.pack(padx=12,pady=8)
+        description=(f'Scale {info["zoom_scale"]:.3f}x; rotation {info["rotation_degrees"]} degrees; '
+                     f'left/right flip {info["horizontal_flip"]}; up/down flip {info["vertical_flip"]}; '
+                     f'thickness: {info["thickness"]}.')
+        ttk.Label(window,text=description,wraplength=510).pack(fill='x',padx=12,pady=6)
+        ttk.Label(window,text='Reference and augmented crops can differ with zoom. This is a settings snapshot, '
+                  'not a model prediction or label approval. Original files are unchanged.',wraplength=510).pack(fill='x',padx=12,pady=6)
+        ttk.Button(window,text='Another variation',command=self.preview_augmentations).pack(pady=8)
+        self.status.set('Training variation preview ready; no labels changed and no training started.')
 
     def export(self):
         try:
@@ -609,6 +659,7 @@ class RootTrainingPanel:
                 elif kind=='exported':self.status.set('Slurm kit exported. Transfer files and submit sbatch on the server; nothing was submitted here.')
                 elif kind=='trained':self.status.set(f'Local training exited with code {value}.');self.process=None;self.refresh_run()
                 elif kind=='prediction':self.apply_prediction(value)
+                elif kind=='augmentation_preview':self.show_augmentation_preview(value)
         except queue.Empty:pass
         if self.process and self.process.poll() is None:self.refresh_run()
         self._poll_id=self.app.root.after(500,self.poll)

@@ -8,6 +8,12 @@ steps. Legacy `root_*` modules, manifests, checkpoints and Slurm commands below
 remain compatible. See [the general workflow](TRAINING_WORKFLOW.md). New GUI
 runs default optional connectivity loss to 0; existing configs are not rewritten.
 
+**Augmentation update, 2026-12-03:** Train has optional paired quarter-turns,
+gentle zoom and experimental thickness variation, alongside selectable legacy
+flips/brightness. These settings are exported in `root_train.json`, saved with
+the run and checked on resume. They do not modify originals or validation/test
+data. Old configs retain legacy behavior. See [options, preview and JSON](TRAINING_WORKFLOW.md#training-augmentation).
+
 Added 2026-12-01. This is visible-root semantic segmentation, not root identity,
 hidden-root reconstruction, or validated branch tracing. Existing SAM2, YOLO,
 U-Net targets, leaf completion and unfolding remain independent.

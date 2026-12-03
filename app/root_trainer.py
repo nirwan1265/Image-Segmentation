@@ -21,22 +21,26 @@ import torch
 from compute_devices import resolve_device
 from root_dataset import atomic_json, entry_paths, reviewed_entries
 from root_model import build_model, segmentation_loss
+from training_augmentation import as_dict, augment_pair, options as augmentation_options, resize_field, zoom_scale
 
 
 class RootPatches:
     """Deterministic native-resolution crops; keep original files immutable."""
 
-    def __init__(self, work, data, entries, tile, source_root=None, seed=0, augment=True):
+    def __init__(self, work, data, entries, tile, source_root=None, seed=0, augment=True, augmentations=None):
         self.work, self.data, self.entries = Path(work), data, entries
         self.tile, self.source_root, self.seed, self.augment = tile, source_root, seed, augment
         self.centres = {}
+        self.augmentations = augmentation_options(augmentations)
 
-    def sample(self, index):
+    def sample(self, index, with_metadata=False):
         rng = random.Random(self.seed + int(index) * 7919)
         e = self.entries[rng.randrange(len(self.entries))]
         ip, mp = entry_paths(self.work, self.data, e, self.source_root)
         w, h, tile = e['width'], e['height'], self.tile
-        left, top = rng.randrange(max(1, w-tile+1)), rng.randrange(max(1, h-tile+1))
+        scale = zoom_scale(rng, self.augmentations) if self.augment else 1.
+        field = max(1, round(tile / scale))
+        left, top = rng.randrange(max(1, w-field+1)), rng.randrange(max(1, h-field+1))
         if rng.random() < .75:
             if e['id'] not in self.centres:
                 with Image.open(mp) as mask:
@@ -46,24 +50,23 @@ class RootPatches:
             xx, yy, (sw, sh) = self.centres[e['id']]
             if len(xx):
                 k = rng.randrange(len(xx))
-                left = max(0, min(max(0, w-tile), int((xx[k]+.5)*w/sw)-tile//2))
-                top = max(0, min(max(0, h-tile), int((yy[k]+.5)*h/sh)-tile//2))
-        box = (left, top, min(w, left+tile), min(h, top+tile))
+                left = max(0, min(max(0, w-field), int((xx[k]+.5)*w/sw)-field//2))
+                top = max(0, min(max(0, h-field), int((yy[k]+.5)*h/sh)-field//2))
+        box = (left, top, min(w, left+field), min(h, top+field))
         with Image.open(ip) as im:
             crop = np.asarray(im.crop(box).convert('RGB')).copy()
         with Image.open(mp) as im:
             mask = np.asarray(im.crop(box).convert('L')) > 0
-        x = np.full((tile, tile, 3), 255, np.uint8); y = np.zeros((tile, tile), np.float32)
+        x = np.full((field, field, 3), 255, np.uint8); y = np.zeros((field, field), np.float32)
         x[:crop.shape[0], :crop.shape[1]] = crop
         y[:mask.shape[0], :mask.shape[1]] = mask
+        metadata = dict(zoom_scale=scale, field_pixels=field) if with_metadata else None
         if self.augment:
-            if rng.random() < .5:
-                x, y = x[:, ::-1], y[:, ::-1]
-            if rng.random() < .5:
-                x, y = x[::-1], y[::-1]
-            x = np.clip(x.astype(np.float32)*rng.uniform(.9, 1.1)+rng.uniform(-8, 8), 0, 255)
-        return (torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1).float()/255,
-                torch.from_numpy(np.ascontiguousarray(y))[None], e['image'])
+            x, y = resize_field(x, y, tile)
+            x, y = augment_pair(x, y, rng, self.augmentations, report=metadata)
+        result = (torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1).float()/255,
+                  torch.from_numpy(np.ascontiguousarray(y, dtype=np.float32))[None], e['image'])
+        return (*result, metadata) if with_metadata else result
 
 
 def preview(model, patches, device, path, count=3):
@@ -104,6 +107,7 @@ def train(config):
     every, count = int(c.get('preview_every', 100)), int(c.get('preview_count', 3))
     lr, connectivity = float(c.get('lr', .0001)), float(c.get('connectivity_weight', .2))
     arch, seed = c.get('arch', 'unet_resnet34'), int(c.get('seed', 0))
+    augmentations = as_dict(c.get('augmentations'))
     if steps < 1 or not 64 <= tile <= 2048 or tile % 32 or batch < 1 or every < 1 or not 1 <= count <= 12:
         raise ValueError('Invalid steps/tile/batch/preview settings. Tile: 64-2048, multiples of 32.')
     if not 0 < lr < 1 or not 0 <= connectivity <= 1 or seed < 0:
@@ -112,7 +116,7 @@ def train(config):
     data, approved = reviewed_entries(work, source_root=source)
     fingerprint = hashlib.sha256(json.dumps(approved, sort_keys=True).encode()).hexdigest()
     contract = dict(arch=arch, tile=tile, batch=batch, seed=seed, lr=lr,
-                    connectivity_weight=connectivity, dataset_fingerprint=fingerprint)
+                    connectivity_weight=connectivity, dataset_fingerprint=fingerprint, augmentations=augmentations)
     resume = bool(c.get('resume', False))
     if not resume and run.exists() and any(run.iterdir()):
         raise ValueError('Use a new run directory or explicitly enable Resume.')
@@ -129,8 +133,10 @@ def train(config):
     start, best = 0, -1.
     if resume:
         ckpt = torch.load(run/'last.pth', map_location='cpu', weights_only=True)
-        if ckpt.get('contract') != contract:
-            raise ValueError('Resume dataset/model/crop/batch/seed/loss settings differ from the saved run.')
+        saved_contract = dict(ckpt.get('contract', {}))
+        saved_contract.setdefault('augmentations', as_dict())
+        if saved_contract != contract:
+            raise ValueError('Resume dataset/model/crop/batch/seed/loss/augmentation settings differ from the saved run.')
         model.load_state_dict(ckpt['state_dict']); optimizer.load_state_dict(ckpt['optimizer'])
         for state in optimizer.state.values():
             for k, v in state.items():
@@ -142,9 +148,11 @@ def train(config):
         start, best = ckpt['step'], ckpt['best_iou']
         if steps <= start:
             raise ValueError(f'Steps must exceed the saved step ({start}).')
+    c['augmentations'] = augmentations
     atomic_json(run/'config.json', c)
     atomic_json(run/'dataset_snapshot.json', data)
-    train_data = RootPatches(work, data, [e for e in approved if e['split']=='train'], tile, source, seed)
+    train_data = RootPatches(work, data, [e for e in approved if e['split']=='train'], tile, source, seed,
+                             augmentations=augmentations)
     val_data = RootPatches(work, data, [e for e in approved if e['split']=='val'], tile, source, seed+100000, False)
     status = dict(status='training', step=start, target_steps=steps, device=device, arch=arch,
                   best_iou=best, counts=dict(Counter(e['split'] for e in approved)),
@@ -168,6 +176,7 @@ def train(config):
     step = start
     print(f'Root U-Net: {arch}; device={device}; native tiles={tile}; no pretrained downloads.', flush=True)
     print('Approved labels:', status['counts'], 'Test images are not used for fitting or model selection.', flush=True)
+    print('Training-only augmentations:', json.dumps(augmentations, sort_keys=True), flush=True)
     try:
         for step in range(start+1, steps+1):
             if (run/'stop.requested').exists() or stop[0]:

@@ -11,6 +11,16 @@ Training modules: `training_workflow.py` builds the three steps;
 negatives; `root_training_panel.py` retains the compatible binary-mask/native
 training adapter. Existing model/trainer filenames remain valid.
 
+Native tiled-U-Net **Train** also includes `augmentation_panel.py` controls for
+paired flips, quarter-turns, zoom and experimental local thickness, plus
+image-only brightness/contrast. `training_augmentation.py` implements validated,
+deterministic operations without GUI dependencies. **Preview training
+variations** uses the selected dataset image and no model. Options are shared
+by local/HPC configs and locked during resume; old default behavior remains
+compatible. Original files, validation/test data and other model families are
+unchanged. See [the augmentation guide](../docs/TRAINING_WORKFLOW.md#training-augmentation).
+For server commands with every type enabled, see the [all-augmentation HPC pilot](../docs/HPC_ALL_AUGMENTATIONS.md).
+
 ### Dataset Review, Train, Evaluate & Use
 
 The **Model training** workspace has three steps: **Dataset & Label Review**,
