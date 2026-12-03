@@ -76,6 +76,7 @@ except Exception:
 from app_visuals import COLORS, ICONS, apply_theme, ToolTip, AnimatedSpinner, status_color
 from workspace_ui import WorkspaceShell, ScrollRegion, FlowRow, Disclosure
 from yolo_panel import YoloPanel
+from contrast_panel import ContrastPanel
 from phenotype_panel import PhenotypePanel
 from scale_tool import ScaleTool
 from measurement_overlay import MeasurementOverlay
@@ -284,6 +285,7 @@ class LeafSegmenterGUI:
         self.model_type_var = tk.StringVar(value="sam2")
         self.tip_model_path_var = tk.StringVar(value="")
         self.yolo = YoloPanel(self, SegResult)
+        self.contrast = ContrastPanel(self, SegResult)
 
         self.make_model_frame(self.workspace.setup)
         self._on_model_type_change()
@@ -435,6 +437,8 @@ class LeafSegmenterGUI:
                         command=self._on_model_type_change).pack(side="left", padx=(8, 0))
         ttk.Radiobutton(type_row, text="Custom model", variable=self.model_type_var, value="tip",
                         command=self._on_model_type_change).pack(side="left", padx=(12, 0))
+        ttk.Radiobutton(type_row, text="Contrast", variable=self.model_type_var, value="contrast",
+                        command=self._on_model_type_change).pack(side="left", padx=(8, 0))
 
         # ═══════════════════════════════════════════════════════════════════
         # SAM2 Options (shown when SAM2 selected)
@@ -521,6 +525,7 @@ class LeafSegmenterGUI:
         self.tip_status_lbl = ttk.Label(self.tip_frame, text="No model loaded", anchor="w")
         self.tip_status_lbl.pack(fill="x", pady=(4, 0))
         self.yolo.build_model_controls(f)
+        self.contrast.build_controls(f)
         ttk.Button(f, text="Train a custom U-Net model >", style="Secondary.TButton",
                    command=lambda: self.workspace.pages.select(self.workspace.train_page)).pack(fill="x", pady=(8, 0))
 
@@ -1434,15 +1439,8 @@ class LeafSegmenterGUI:
         split.pack(fill="both", expand=True, pady=(8, 0))
         train_region = ScrollRegion(split, padding=18)
         split.add(train_region, weight=4)
-        training_tabs = ttk.Notebook(train_region.content)
-        training_tabs.pack(fill="both", expand=True)
-        custom_tab = ttk.Frame(training_tabs, padding=8)
-        roots_tab = ttk.Frame(training_tabs, padding=8)
-        training_tabs.add(custom_tab, text=" U-Net / YOLO ")
-        training_tabs.add(roots_tab, text=" Roots / HPC ")
-        tab_train.build(self, custom_tab)
-        from root_training_panel import RootTrainingPanel
-        self.root_training = RootTrainingPanel(self, roots_tab)
+        from training_workflow import TrainingWorkflow
+        self.training_workflow=TrainingWorkflow(self,train_region.content)
         log_frame = ttk.LabelFrame(split, text=" Run log ", padding=10)
         split.add(log_frame, weight=1)
         self.train_log = tk.Text(
@@ -1552,7 +1550,9 @@ class LeafSegmenterGUI:
             sam_tag = getattr(self, "_sam_weights_tag", "(none)")
             tip_tag = " / Custom loaded" if getattr(self, "tipseg_model", None) is not None else ""
             if hasattr(self, "_weights_label"):
-                if self.model_type_var.get() == "yolo":
+                if self.model_type_var.get() == "contrast":
+                    self._weights_label.configure(text="Contrast: no weights needed")
+                elif self.model_type_var.get() == "yolo":
                     tag = Path(self.yolo.loaded_path).name if self.yolo.loaded_path else "not loaded"
                     self._weights_label.configure(text=f"YOLO: {tag}")
                 elif self.model_type_var.get() == "tip":
@@ -1769,6 +1769,7 @@ class LeafSegmenterGUI:
 
         settings["segmentation_backend"] = self.model_type_var.get()
         settings["yolo"] = self.yolo.settings()
+        settings["contrast_segmentation"] = self.contrast.settings()
         settings['text_labels'] = self.text_labels.settings()
         return settings
 
@@ -1884,10 +1885,12 @@ class LeafSegmenterGUI:
         yolo_settings = settings.get("yolo")
         if isinstance(yolo_settings, dict):
             self.yolo.apply_settings(yolo_settings)
+        if isinstance(settings.get('contrast_segmentation'), dict):
+            self.contrast.apply_settings(settings['contrast_segmentation'])
         if isinstance(settings.get('text_labels'), dict):
             self.text_labels.restore_settings(settings['text_labels'])
         mode = settings.get("segmentation_backend")
-        if mode in ("sam2", "tip", "yolo"):
+        if mode in ("sam2", "tip", "yolo", "contrast"):
             self.model_type_var.set(mode)
             self._on_model_type_change()
 
@@ -2147,6 +2150,8 @@ class LeafSegmenterGUI:
         self._maybe_use_dataset_images_for_batch(self.target_images_dir)
 
     def _ensure_target_dirs(self):
+        selected=self.target_root_var.get().strip()
+        if selected:self.target_root=str(Path(selected).expanduser())
         if not self.target_root:
             return False
         root = Path(self.target_root)
@@ -2349,9 +2354,17 @@ class LeafSegmenterGUI:
         if device is None: return
         batch_size = int(self.target_batch_var.get())
         allow_empty = bool(self.target_allow_empty_var.get())
-        resume = bool(self.target_resume_var.get()) and bool(outp) and os.path.exists(outp)
+        try:
+            from target_label_review import require_reviewed
+            require_reviewed(self.target_root,allow_empty=allow_empty)
+        except Exception as exc:
+            messagebox.showerror('Dataset review required',str(exc));return
+        resume = bool(self.target_resume_var.get())
+        initial = self.target_initial_weights.get().strip() or outp
+        if resume and not Path(initial).expanduser().is_file():
+            messagebox.showerror('Starting weights','Choose an existing matching classic U-Net checkpoint.');return
         arch = (self.target_arch_var.get().strip() or "unet_resnet18")
-        pretrained = bool(self.target_pretrained_var.get())
+        pretrained = bool(self.target_pretrained_var.get()) and not resume
 
         # Use unbuffered output so progress prints show up in the GUI log in real-time.
         py = shlex.quote(sys.executable) + " -u"
@@ -2361,17 +2374,17 @@ class LeafSegmenterGUI:
             f"--masks {shlex.quote(str(self.target_masks_dir))} "
             f"--out {shlex.quote(outp)} --steps {steps} --lr {lr} "
             f"--size {img_size} --batch {batch_size} --device {shlex.quote(device)} "
-            f"--arch {shlex.quote(arch)} "
+            f"--arch {shlex.quote(arch)} --require-reviewed "
         )
         if allow_empty:
             cmd += " --allow-empty"
         if pretrained:
             cmd += " --pretrained"
         if resume:
-            cmd += f" --resume {shlex.quote(outp)}"
+            cmd += f" --resume {shlex.quote(str(Path(initial).expanduser()))}"
 
         self._append_train_log("")
-        self._append_train_log("Launching Tip Segmenter training (no SAM):")
+        self._append_train_log("Launching classic U-Net pixel segmentation (no SAM):")
         self._append_train_log(f"  Images: {self.target_images_dir}")
         self._append_train_log(f"  Masks:  {self.target_masks_dir}")
         self._append_train_log(f"  Output: {outp}")
@@ -2865,8 +2878,13 @@ class LeafSegmenterGUI:
         return bool(self.sr and 0 <= index < len(self.sr.masks) and
                     (self.sr.masks[index].get("meta") or {}).get("source") == "yolo")
 
+    def _is_object_mask(self, index):
+        """These backends have no special aggregate/background mask at index 0."""
+        return bool(self.sr and 0 <= index < len(self.sr.masks) and
+                    (self.sr.masks[index].get('meta') or {}).get('source') in ('yolo','contrast'))
+
     def _pick_blocked(self, index):
-        return index in getattr(self, "_pick_blacklist", set()) and not self._is_yolo_mask(index)
+        return index in getattr(self, "_pick_blacklist", set()) and not self._is_object_mask(index)
 
     @staticmethod
     def _mask_identity_fields(mask):
@@ -5435,8 +5453,8 @@ class LeafSegmenterGUI:
 
     def refine_selected_masks(self):
         """Re-run segmentation on selected mask bboxes and add new masks (keeps originals)."""
-        if self.model_type_var.get() == "yolo":
-            messagebox.showinfo("SAM2 refinement", "Refine uses SAM2, not YOLO. You can edit YOLO masks directly, "
+        if self.model_type_var.get() in ("yolo", "contrast"):
+            messagebox.showinfo("SAM2 refinement", "Refine uses SAM2, not the selected backend. You can edit masks directly, "
                                 "or explicitly select and load SAM2 to refine them.")
             return
         if not self.sr or not self.sr.masks:
@@ -5722,7 +5740,8 @@ class LeafSegmenterGUI:
         mode = self.model_type_var.get()
         if hasattr(self, "target_use_tipseg"):
             self.target_use_tipseg.set(mode == "tip")
-        for name, frame in (("sam2", self.sam2_frame), ("tip", self.tip_frame), ("yolo", self.yolo.frame)):
+        for name, frame in (("sam2", self.sam2_frame), ("tip", self.tip_frame),
+                            ("yolo", self.yolo.frame), ("contrast", self.contrast.frame)):
             frame.pack_forget()
             if name == mode:
                 frame.pack(fill="x")
@@ -6849,7 +6868,7 @@ class LeafSegmenterGUI:
             try:
                 if 0 <= y_img < seg.shape[0] and 0 <= x_img < seg.shape[1] and seg[y_img, x_img]:
                     a = m.get("area", 0)
-                    if full_mask_area and a >= 0.90 * full_mask_area and not self._is_yolo_mask(i):
+                    if full_mask_area and a >= 0.90 * full_mask_area and not self._is_object_mask(i):
                         # ignore near-full-image masks when picking
                         continue
                     hits.append((i, float(a)))
@@ -6961,6 +6980,9 @@ class LeafSegmenterGUI:
 
     # ---- Segment ----
     def segment(self):
+        if self.contrast.busy:
+            messagebox.showwarning('Contrast busy','Wait for Contrast segmentation to finish.',parent=self.root)
+            return
         if hasattr(self, 'folder_exports') and self.folder_exports.run is not None:
             messagebox.showwarning('Folder run active', 'Use the folder text reviewer or Stop the folder run '
                 'before starting a separate Segment action.', parent=self.root)
@@ -6976,6 +6998,9 @@ class LeafSegmenterGUI:
         # Explicit YOLO selection takes precedence over legacy custom-model flags.
         if self.model_type_var.get() == "yolo":
             self.yolo.segment()
+            return
+        if self.model_type_var.get() == "contrast":
+            self.contrast.segment()
             return
 
         # Check if Custom Model mode is selected in the main Model panel
@@ -7514,7 +7539,7 @@ class LeafSegmenterGUI:
             return
 
         # NEW: when the first list item is selected, show a colored overlay of ALL masks
-        if idx == 0 and not self._is_yolo_mask(idx):
+        if idx == 0 and not self._is_object_mask(idx):
             # Use the original color image as the base (so nothing about crops changes)
             colored = self._overlay_all_masks_colored(self.sr.img_color, alpha=0.45, outline=True)
             self.show_image(colored, measurement_context=True)
@@ -7994,7 +8019,7 @@ class LeafSegmenterGUI:
         import numpy as np, cv2
         out = base_img.copy().astype(np.float32)
         # If we only have 1 mask, use it; otherwise skip index 0 (often “everything”).
-        start_i = 0 if len(self.sr.masks) <= 1 or self._is_yolo_mask(0) else 1
+        start_i = 0 if len(self.sr.masks) <= 1 or self._is_object_mask(0) else 1
         masks = self.sr.masks[start_i:]
         for i, m in enumerate(masks, start=start_i):
             seg = m["segmentation"]

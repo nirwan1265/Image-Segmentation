@@ -13,7 +13,13 @@ from yolo_segmentation import load_local_model
 
 def train(*, images, masks, run_dir, weights, class_name='target', epochs=50, size=640,
           batch=2, lr=.001, device='auto', val_fraction=.2, seed=0, allow_empty=True,
-          allow_approximation=False, stop_file=None):
+          allow_approximation=False, stop_file=None, require_reviewed=False):
+    if require_reviewed:
+        from target_label_review import require_reviewed as check_review
+        source_root=Path(images).resolve().parent
+        if Path(images).resolve()!=source_root/'images' or Path(masks).resolve()!=source_root/'masks':
+            raise ValueError('Reviewed examples must use one dataset images/ and masks/ directory pair.')
+        check_review(source_root,allow_empty=allow_empty)
     run_dir = Path(run_dir).resolve()
     for source in (Path(images).resolve(), Path(masks).resolve()):
         if run_dir==source or source in run_dir.parents or run_dir in source.parents:
@@ -91,6 +97,7 @@ def main():
     parser.add_argument('--exclude-negatives',action='store_true')
     parser.add_argument('--allow-approximation',action='store_true')
     parser.add_argument('--stop-file')
+    parser.add_argument('--require-reviewed',action='store_true')
     args=vars(parser.parse_args());args['allow_empty']=not args.pop('exclude_negatives')
     try:train(**args)
     except Exception:traceback.print_exc();raise SystemExit(1)

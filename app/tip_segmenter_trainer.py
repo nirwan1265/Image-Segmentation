@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Train a tip-only semantic segmentation model (no SAM at inference).
+Train a general target-pixel segmentation model (legacy module name; no SAM).
 
-Dataset format (root picked in the app "Target Segment" tab):
+Dataset format (app: Dataset & Label Review > Separate masks per object):
   images/ : RGB images
-  masks/  : *_instXX.png are positive tip masks (binary)
-           *_nomask.txt marks images as "no target tip" (negative)
+  masks/  : *_instXX.png are positive target masks (binary)
+           *_nomask.txt marks images as "no target" (negative)
 
 For each image, the target mask is the union of all *_inst*.png masks.
 If no inst masks exist:
@@ -176,9 +176,28 @@ def iou_from_logits(logits: torch.Tensor, targets: torch.Tensor, thr: float = 0.
     return float(iou.mean().item())
 
 
+def load_initial_weights(model, path, arch):
+    """Classic U-Net warm start only; never pretend an incompatible load succeeded."""
+    checkpoint=torch.load(str(Path(path).expanduser()),map_location='cpu',weights_only=True)
+    if (not isinstance(checkpoint,dict) or 'state_dict' not in checkpoint
+            or checkpoint.get('format')=='root-segmentation-v1'
+            or checkpoint.get('arch','unet_small')!=arch):
+        raise ValueError('Choose a matching classic U-Net checkpoint, not tiled-U-Net/SAM2/YOLO weights.')
+    try:model.load_state_dict(checkpoint['state_dict'],strict=True)
+    except RuntimeError as exc:raise ValueError('Starting U-Net weights do not match the selected architecture.') from exc
+    _p(f'Initialized model weights from: {path} (optimizer starts fresh)')
+
+
 def train(images_dir: str, masks_dir: str, out_path: str, steps: int = 8000, lr: float = 1e-4,
           size: int = 512, device: str = "cpu", batch_size: int = 2, allow_empty: bool = True, seed: int = 0,
-          resume: str | None = None, arch: str = "unet_resnet18", pretrained: bool = True):
+          resume: str | None = None, arch: str = "unet_resnet18", pretrained: bool = True,
+          require_review: bool = False):
+    if require_review:
+        from target_label_review import require_reviewed
+        root=Path(images_dir).resolve().parent
+        if Path(images_dir).resolve()!=root/'images' or Path(masks_dir).resolve()!=root/'masks':
+            raise ValueError('Reviewed examples must use the same dataset images/ and masks/ directories.')
+        require_reviewed(root,allow_empty=allow_empty)
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -188,20 +207,9 @@ def train(images_dir: str, masks_dir: str, out_path: str, steps: int = 8000, lr:
     ds = TipSegDataset(Path(images_dir), Path(masks_dir), size=size, allow_empty=allow_empty, augment=True)
     dl = DataLoader(ds, batch_size=min(len(ds), max(1, int(batch_size))), shuffle=True, num_workers=0, drop_last=False)
 
-    model = build_tipseg_model(arch=arch, pretrained=pretrained).to(dev)
+    model = build_tipseg_model(arch=arch, pretrained=pretrained and not resume).to(dev)
     if resume:
-        rp = Path(resume)
-        if rp.exists():
-            try:
-                try:
-                    ckpt = torch.load(str(rp), map_location="cpu", weights_only=True)
-                except TypeError:
-                    ckpt = torch.load(str(rp), map_location="cpu")
-                if isinstance(ckpt, dict) and "state_dict" in ckpt:
-                    model.load_state_dict(ckpt["state_dict"], strict=True)
-                    _p(f"Resumed weights from: {rp}")
-            except Exception as e:
-                _p(f"WARN: Failed to resume from {rp}: {e}")
+        load_initial_weights(model,resume,arch)
 
     pos_w = torch.tensor([ds.pos_weight], dtype=torch.float32, device=dev)
     bce = nn.BCEWithLogitsLoss(pos_weight=pos_w)
@@ -257,6 +265,7 @@ if __name__ == "__main__":
     ap.add_argument("--resume", default="", help="Optional existing .pth to resume weights from")
     ap.add_argument("--arch", default="unet_resnet18", choices=["unet_small", "unet_resnet18"])
     ap.add_argument("--pretrained", action="store_true", help="Use ImageNet-pretrained encoder (if available)")
+    ap.add_argument('--require-reviewed',action='store_true',help='Require current per-label review hashes from the app')
     args = ap.parse_args()
 
     train(
@@ -273,4 +282,5 @@ if __name__ == "__main__":
         resume=(args.resume.strip() or None),
         arch=args.arch,
         pretrained=bool(args.pretrained),
+        require_review=bool(args.require_reviewed),
     )

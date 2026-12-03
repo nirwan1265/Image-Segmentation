@@ -6,6 +6,7 @@ This project provides a desktop GUI app for:
 
 - Loading SAM2 checkpoints/bundles and segmenting plant images
 - Optional YOLO instance segmentation and training from corrected SAM2 masks, with explicit downloads and independent settings
+- Contrast segmentation for dark-on-light or light-on-dark images, with no trained model or weights
 - Training custom segmentation models (no SAM needed at inference)
 - Browsing image folders and running `Segment` / `Segment ALL`
 - Saving selected masks, batch outputs, and converted formats
@@ -34,9 +35,91 @@ app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
 
+### Unified Training Workflow - 2026-12-03
+
+**Model training** now uses three steps for any foreground shape, not a
+biological category such as "Roots & networks":
+
+1. **Dataset & Label Review:** choose the label format, inspect and correct
+   masks, and explicitly approve examples before training.
+2. **Train:** choose the compatible model, starting weights/device and run
+   settings. Native tiled-U-Net training retains local and Slurm/HPC options.
+3. **Evaluate & Use:** inspect available validation previews or load matching
+   weights and test independent images in Segmentation.
+
+The **Label format** selector preserves two existing dataset/checkpoint paths;
+switching it does not convert data, unload models or start training:
+
+| Label format | Models | Important distinction |
+| --- | --- | --- |
+| One foreground mask per image | Native tiled U-Net/ResNet34 or small U-Net | Native-resolution crops, optional connectivity loss, reviewed split manifest, validation previews, optimizer resume and HPC. Existing `root_dataset` and `root-segmentation-v1` weights remain compatible. |
+| Separate masks per object | Classic U-Net/ResNet18 or small U-Net; YOLO segmentation | U-Net learns the union of target pixels; YOLO preserves individual objects. The saved instance masks remain separate. |
+
+The object-label workflow now has the same native correction tools: **Erase
+rectangle**, round/square brushes, source-pixel radius, Undo and preview/apply
+size filtering. Pink is the active object; cyan shows other saved objects.
+**NO target** means the chosen phenotype is absent, not that the current mask
+is wrong. Images and masks must be the same size; missing labels are not
+silently treated as negatives. Changed pixels invalidate approval. Removing
+the final instance creates an unreviewed negative, with the old mask backed up.
+
+Classic U-Net offers an explicit **Starting model (.pth)** path. This loads
+matching model weights only, with a fresh optimizer; it is not native tiled
+U-Net resume or ImageNet encoder initialization. Incompatible weights fail
+rather than silently starting over. YOLO keeps its own `.pt` download/selection.
+New GUI tiled-U-Net runs default connectivity loss to **0 (off)**; enable it
+deliberately for thin structures. Existing exported job settings are unchanged.
+
+These are segmentation trainers, not hidden-shape completion models. SAM2,
+YOLO, Custom, Contrast, leaf completion and unfolding remain independent.
+Classic U-Net's logged IoU is from training batches, not held-out validation.
+Native validation crops and YOLO validation also need independent biological
+measurement validation before scientific claims.
+
+See [the general training guide](docs/TRAINING_WORKFLOW.md) for dataset layout,
+review, checkpoint compatibility and the focused verification record. This
+publication also includes the preceding Contrast and mask-review improvements;
+model weights, environments and local datasets remain ignored.
+
+### Contrast Segmentation - 2026-12-03
+
+Choose **Contrast** alongside SAM2, YOLO and Custom in **Segmentation > Setup**,
+then click the regular **Segment** or **Segment folder** button. This is a
+deterministic CPU grayscale-threshold method, not a trained AI model. No SAM2,
+YOLO, U-Net weights, download or GPU is required for this backend.
+
+- **White background preset:** dark foreground, grayscale < 205. This matches
+  the method used to generate the root pilot's draft masks.
+- **Black background preset:** light foreground, grayscale > 50.
+- Adjust **Gray threshold** between 0 and 255. Increasing it selects more in
+  dark-object mode; decreasing it selects more in light-object mode. Pixels
+  exactly at the threshold are excluded.
+- **Min region area** defaults to 0 (no removal). An explicit positive value
+  removes 8-connected regions below that area, not merely thin parts of roots.
+  Detached fine roots can be lost; multiple larger regions are all retained.
+- Default output is one mask containing all foreground. Enable **Separate
+  connected regions** for separate masks; crossings do not establish biological
+  identity. Extremely numerous/large split outputs fail with an explicit memory
+  warning rather than silently dropping masks.
+
+Contrast uses the current rotated working image without the Adjust pipeline,
+leaf color filters or automatic largest-component cleanup. Regions can be
+selected, measured and exported through existing tools, with `model_source`
+recorded as `contrast` and no invented confidence or model-weight fields.
+Folder runs retain normal progress/stop/resume, reviewed text naming, CSV and
+annotated-image exports. Contrast options are snapshotted for a run and included
+in resume signatures. They are saved separately from the image-adjustment
+`contrast` setting; choosing Contrast never unloads another backend.
+
+Best suited to a clear brightness difference against a fairly uniform light
+or dark background. Shadows, debris, text and similarly bright objects can
+also be selected; this method does not recognize root anatomy or recover hidden
+structure. Models trained on corrected masks remain useful for harder images.
+
 ### Root Training and HPC - 2026-12-01
 
-**Model training > Roots / HPC** now provides a separate root workflow:
+**Model training**, with **One foreground mask per image**, provides the
+native-resolution training workflow (previously **Roots / HPC**):
 prepare a balanced pilot from root scans/crowns, correct threshold proposals
 with zoom/pan and add/erase brushes, explicitly approve labels, then export a
 Slurm job for `/share/maize/ntanduk/plantsegmenter`. Related filename groups
@@ -69,6 +152,15 @@ creates `root_dataset/manifest.json` and the `hpc_job/` configuration/script
 without overwriting existing work. It does not approve labels or submit jobs.
 Root training does
 **not** require SAM2 or `sam2_bundle.pt`.
+
+**Root label-review cleanup (2026-12-02):** drag **Erase rectangle** over noisy
+background, or choose a **Round/Square** add/erase brush with a visible cursor
+and source-pixel radius (1-1000). **Preview size filter** highlights in amber
+the disconnected regions below a chosen pixel area; **Apply filter** explicitly
+removes them. All larger regions are retained, not just the largest. **Undo
+edit** restores a stroke, rectangle, import or filter. Small detached roots can
+also be removed by size filtering, so inspect before approval. Verification
+uses only standalone label-editor tests, not segmentation or training jobs.
 
 The desktop interface is organized like an image editor, with the scientific
 image at the center rather than underneath a long list of training controls.
@@ -635,7 +727,7 @@ They are **not trained to identify individual leaves, kernels, lesions, or
 your other user-defined phenotypes**. An empty prediction on a plant image
 does not necessarily indicate an integration error. Use SAM2/custom
 segmentation, or load an appropriately trained YOLO segmentation checkpoint.
-Use **Model training > Train with: YOLO** to fine-tune a segmentation model
+Use **Model training > Separate masks per object > Train > Model family: YOLO** to fine-tune a segmentation model
 on your corrected instance masks (workflow below). Normal instance segmentation
 does not reconstruct hidden leaf boundaries.
 See the [official YOLO11 model guide](https://docs.ultralytics.com/models/yolo11/)
@@ -1286,7 +1378,8 @@ Use the top workspace tabs to switch between these workflows:
 
 ### Model Training
 
-Choose **U-Net** or **YOLO** under **Train with**. Both reuse the same corrected
+Select **Separate masks per object**, then choose **U-Net** or **YOLO** under
+**Train > Model family**. Both reuse the same corrected
 mask dataset; neither needs SAM2 for inference after training. Existing U-Net
 architectures, foreground-mask training, weights-only resume and `.pth` loading
 remain available. Switching the training selector does not unload SAM2 or U-Net.
@@ -1299,7 +1392,8 @@ remain available. Switching the training selector does not unload SAM2 or U-Net.
    For example, label every leaf if your class is `leaf`; unlabeled leaves would
    otherwise be taught as background. Use **Mark image as NO target** for genuine
    negative images. Do not save successive incomplete annotation sets of the same image.
-3. Choose **Train with: YOLO** and enter one phenotype/class name (`leaf`,
+3. Refresh and review every saved object/NO-target label in **Dataset & Label
+   Review**. Then choose **Train > Model family: YOLO** and enter one phenotype/class name (`leaf`,
    `kernel`, `lesion`, etc.). This version trains **one class per dataset**, with
    each saved mask retained as a separate object. U-Net instead learns their union.
 4. Click **Download YOLO11 Nano base**, **Browse** for trusted segmentation `.pt`
@@ -1318,7 +1412,7 @@ remain available. Switching the training selector does not unload SAM2 or U-Net.
    new `yolo-seg-*` directory. **Stop YOLO after current epoch** finishes that
    epoch and saves its checkpoint. Closing the app during YOLO training offers
    the same safe-stop behavior; force-killing Python cannot guarantee a final save.
-7. Click **Load trained YOLO** to load `best.pt` into the independent YOLO
+7. In **Evaluate & Use**, click **Load trained YOLO** to load `best.pt` into the independent YOLO
    inference backend, then adjust its confidence/class filters in Setup. Choose
    `last.pt` manually if needed. YOLO does not read U-Net `.pth` weights.
 

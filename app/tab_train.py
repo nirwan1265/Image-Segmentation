@@ -3,12 +3,12 @@
 """
 tab_train.py
 ============
-Builds the "Train Custom Model" tab content.
+Builds saved-object dataset review, training and evaluation panels.
 
 Public function:
-    build(app, parent_frame)
+    build(app, dataset_frame, train_frame, use_frame)
         app          — the LeafSegmenterGUI instance (for self.* vars + commands)
-        parent_frame — the scrollable inner frame returned by _make_scrollable_tab()
+        frames       — the three workflow-step containers
 """
 
 import tkinter as tk
@@ -18,15 +18,17 @@ from device_widgets import DeviceDropdown
 from yolo_training_panel import YoloTrainingPanel
 
 
-def build(app, tab):
-    """Populate the Train Custom Model tab."""
+def build(app, tab, train_tab=None, use_tab=None):
+    """Populate saved-object training steps, keeping legacy model state on app."""
 
-    # ── Description ──────────────────────────────────────────────────────────
+    train_tab=train_tab if train_tab is not None else tab
+    use_tab=use_tab if use_tab is not None else tab
+    train_tab.grid_columnconfigure(1,weight=1);use_tab.grid_columnconfigure(1,weight=1)
     ttk.Label(
         tab,
         text=(
-            "Correct SAM2 masks, save your target instances, then train U-Net or YOLO segmentation.\n"
-            "U-Net learns target pixels; YOLO learns separate objects. No SAM is needed for their inference."
+            "Save corrected masks from any segmentation backend, then review every object/NO-target label.\n"
+            "U-Net combines object masks into target pixels; YOLO retains separate objects. Any foreground class is supported."
         ),
         wraplength=700, justify="left",
     ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
@@ -35,10 +37,12 @@ def build(app, tab):
 
     r = 1
     app.training_backend_var = tk.StringVar(value='U-Net')
-    ttk.Label(tab,text='Train with:').grid(row=r,column=0,sticky='e',padx=(0,4))
-    app.training_backend_combo=ttk.Combobox(tab,textvariable=app.training_backend_var,
+    ttk.Label(train_tab,text='Model family:').grid(row=0,column=0,sticky='e',padx=(0,4))
+    app.training_backend_combo=ttk.Combobox(train_tab,textvariable=app.training_backend_var,
         values=('U-Net','YOLO'),state='readonly',width=20)
-    app.training_backend_combo.grid(row=r,column=1,sticky='w',padx=4,pady=6)
+    app.training_backend_combo.grid(row=0,column=1,sticky='w',padx=4,pady=6)
+    app.training_model_help=tk.StringVar(value='U-Net: pixel segmentation. Object masks are combined; connected regions are not object identities.')
+    ttk.Label(train_tab,textvariable=app.training_model_help,wraplength=800).grid(row=1,column=0,columnspan=4,sticky='ew',pady=6)
 
     # ── Dataset folder ────────────────────────────────────────────────────────
     r += 1
@@ -51,9 +55,9 @@ def build(app, tab):
     r += 1
     app.target_msg = ttk.Label(tab, text="0 examples", anchor="w")
     app.target_msg.grid(row=r, column=0, columnspan=2, sticky="w")
-    resume_widget=ttk.Checkbutton(tab, text="Resume U-Net weights",
+    resume_widget=ttk.Checkbutton(train_tab, text="Initialize U-Net from saved model weights (not optimizer resume)",
                     variable=app.target_resume_var)
-    resume_widget.grid(row=r, column=2, sticky="e")
+    resume_widget.grid(row=2, column=0, columnspan=4, sticky="w")
 
     # ── Action toolbar ────────────────────────────────────────────────────────
     r += 1
@@ -72,8 +76,8 @@ def build(app, tab):
 
     # ── Training hyperparameters grid ─────────────────────────────────────────
     r += 1
-    grid1 = ttk.Frame(tab)
-    grid1.grid(row=r, column=0, columnspan=3, sticky="ew")
+    grid1 = ttk.Frame(train_tab)
+    grid1.grid(row=3, column=0, columnspan=4, sticky="ew")
 
     ttk.Label(grid1, text="Save to (.pth)").grid(row=0, column=0, sticky="e")
     ttk.Entry(grid1, textvariable=app.target_out_var, width=48).grid(
@@ -104,36 +108,60 @@ def build(app, tab):
     ttk.Spinbox(grid1, from_=1, to=32, increment=1,
                 textvariable=app.target_batch_var, width=8).grid(
         row=3, column=1, sticky="w", padx=4)
-    ttk.Label(grid1, text="Model").grid(row=3, column=2, sticky="e")
+    ttk.Label(grid1, text="Architecture").grid(row=3, column=2, sticky="e")
     ttk.Combobox(grid1, textvariable=app.target_arch_var,
                  values=["unet_resnet18", "unet_small"], width=14).grid(
         row=3, column=3, sticky="w", padx=4)
-    ttk.Checkbutton(grid1, text="Pretrained encoder",
+    ttk.Checkbutton(grid1, text="ImageNet encoder initialization (ResNet18)",
                     variable=app.target_pretrained_var).grid(
         row=3, column=4, sticky="w", padx=(6, 0))
     ttk.Checkbutton(grid1, text="Allow empty (no-target) images",
                     variable=app.target_allow_empty_var).grid(
         row=4, column=1, columnspan=3, sticky="w", padx=4, pady=(6, 4))
     grid1.grid_columnconfigure(1, weight=1)
-    app.yolo_training=YoloTrainingPanel(app,tab)
-    app.yolo_training.frame.grid(row=r,column=0,columnspan=3,sticky='ew')
+    app.target_initial_weights=tk.StringVar(value='')
+    ttk.Label(grid1,text='Starting model (.pth)').grid(row=5,column=0,sticky='e')
+    ttk.Entry(grid1,textvariable=app.target_initial_weights,width=40).grid(row=5,column=1,sticky='ew',padx=4)
+    from tkinter import filedialog
+    def choose_initial():
+        path=filedialog.askopenfilename(title='Matching classic U-Net checkpoint',filetypes=[('U-Net weights','*.pth')])
+        if path:app.target_initial_weights.set(path);app.target_resume_var.set(True)
+    ttk.Button(grid1,text='Choose weights',command=choose_initial).grid(row=5,column=2)
+    ttk.Label(grid1,text='Blank starting path uses the output checkpoint when initialization is checked. '
+              'Tiled-U-Net and YOLO checkpoints are not interchangeable.',wraplength=750).grid(row=6,column=0,columnspan=4,sticky='ew',pady=6)
+    app.yolo_training=YoloTrainingPanel(app,train_tab)
+    app.yolo_training.frame.grid(row=3,column=0,columnspan=4,sticky='ew')
     app.yolo_training.frame.grid_remove()
+    from target_review_panel import TargetReviewPanel
+    review_host=ttk.Frame(tab);review_host.grid(row=5,column=0,columnspan=3,sticky='ew')
+    app.target_review=TargetReviewPanel(app,review_host)
 
     # ── Train / Load buttons ──────────────────────────────────────────────────
     r += 1
-    tbar2 = FlowRow(tab)
-    tbar2.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(12, 12))
+    tbar2 = FlowRow(train_tab)
+    tbar2.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(12, 12))
     app.train_model_button=ttk.Button(tbar2, text="Train U-Net", style="Accent.TButton",
                command=lambda: app.yolo_training.start() if app.training_backend_var.get()=='YOLO' else app._launch_target_training())
     app.train_model_button.pack(side="left")
-    app.load_trained_button=ttk.Button(tbar2, text="Load U-Net",
+    use_bar=FlowRow(use_tab);use_bar.grid(row=0,column=0,columnspan=3,sticky='ew',pady=8)
+    ttk.Label(use_tab,text='Load a matching checkpoint, then open an independent image in Segmentation to test it. '
+              'The classic U-Net log reports training-batch IoU, not a held-out validation score.',wraplength=820).grid(row=1,column=0,columnspan=3,sticky='ew',pady=6)
+    app.load_trained_button=ttk.Button(use_bar, text="Load U-Net",
                command=lambda: app.yolo_training.load_trained() if app.training_backend_var.get()=='YOLO' else app._load_target_model())
     app.load_trained_button.pack(side="left", padx=(8, 0))
+    checkpoint_row=ttk.Frame(use_tab);checkpoint_row.grid(row=2,column=0,columnspan=3,sticky='ew',pady=8)
+    checkpoint_row.columnconfigure(1,weight=1)
+    ttk.Label(checkpoint_row,text='Classic U-Net checkpoint').grid(row=0,column=0,sticky='w')
+    ttk.Entry(checkpoint_row,textvariable=app.target_out_var,width=45).grid(row=0,column=1,sticky='ew',padx=6)
+    def choose_result():
+        path=filedialog.askopenfilename(title='Classic U-Net checkpoint to use',filetypes=[('Classic U-Net','*.pth')])
+        if path:app.target_out_var.set(path)
+    ttk.Button(checkpoint_row,text='Choose',command=choose_result).grid(row=0,column=2)
 
     # ── Inference Settings ────────────────────────────────────────────────────
     r += 1
-    app._inference_settings = Disclosure(tab, "Inference and background cleanup settings")
-    app._inference_settings.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(8, 4))
+    app._inference_settings = Disclosure(use_tab, "Inference and background cleanup settings")
+    app._inference_settings.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 4))
     tipf = app._inference_settings.body
     def backend_changed(_event=None):
         yolo=app.training_backend_var.get()=='YOLO'
@@ -141,8 +169,11 @@ def build(app, tab):
         app.yolo_training.frame.grid() if yolo else app.yolo_training.frame.grid_remove()
         resume_widget.grid_remove() if yolo else resume_widget.grid()
         app._inference_settings.grid_remove() if yolo else app._inference_settings.grid()
+        checkpoint_row.grid_remove() if yolo else checkpoint_row.grid()
         app.train_model_button.configure(text='Train YOLO' if yolo else 'Train U-Net')
         app.load_trained_button.configure(text='Load trained YOLO' if yolo else 'Load U-Net')
+        app.training_model_help.set('YOLO: object segmentation. Each instance stays separate; uses YOLO .pt starting weights.' if yolo else
+            'U-Net: pixel segmentation. Object masks are combined; classic .pth weights are distinct from tiled-U-Net checkpoints.')
     app.training_backend_combo.bind('<<ComboboxSelected>>',backend_changed)
     app._training_backend_changed=backend_changed
 

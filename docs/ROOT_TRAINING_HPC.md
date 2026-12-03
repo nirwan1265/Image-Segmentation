@@ -1,5 +1,13 @@
 # Reviewed Root Training and Slurm GPU Jobs
 
+**UI update, 2026-12-03:** this native-resolution trainer is general pixel
+segmentation, not restricted to roots. Open **Model training**, choose **One
+foreground mask per image**, then follow **Dataset & Label Review > Train >
+Evaluate & Use**. The former **Roots / HPC** tab is now spread across those
+steps. Legacy `root_*` modules, manifests, checkpoints and Slurm commands below
+remain compatible. See [the general workflow](TRAINING_WORKFLOW.md). New GUI
+runs default optional connectivity loss to 0; existing configs are not rewritten.
+
 Added 2026-12-01. This is visible-root semantic segmentation, not root identity,
 hidden-root reconstruction, or validated branch tracing. Existing SAM2, YOLO,
 U-Net targets, leaf completion and unfolding remain independent.
@@ -45,10 +53,11 @@ conda activate plant-segmenter
 python app/plant_segmenter.py
 ```
 
-Open **Model training > Roots / HPC**. The original **U-Net / YOLO** tab retains
+Open **Model training > One foreground mask per image**. The **Separate masks
+per object** workflow retains
 its existing controls.
 
-1. Choose `~/Downloads/root_images` as **Original root images**.
+1. Choose `~/Downloads/root_images` as **Original images**.
 2. Choose a NEW empty **Reviewed label workspace**, e.g.
    the default `root_dataset/` inside the repository. It is ignored by Git.
    Keep it outside the source folder. If a pilot already exists, use
@@ -57,8 +66,9 @@ its existing controls.
    balances collections and prefers distinct filename groups. It preserves
    native image dimensions and does not copy or modify originals.
 4. Open each row with **Review selected label**. Zoom/pan, toggle the overlay,
-   paint **Add root** or **Erase**, or import an exactly same-size binary mask.
-   Brush radius is in source pixels, independent of display zoom.
+   paint **Add foreground** or **Erase**, or import an exactly same-size binary mask.
+   Choose **Round** or **Square** brush shape. Radius is 1-1000 source pixels,
+   independent of display zoom, and the cursor shows the brush footprint.
 5. Inspect fine roots and debris, then check the acknowledgment and **Save and
    approve** (or **Approve + next**). Reject unsuitable images. There is
    deliberately no bulk-approve.
@@ -77,6 +87,47 @@ rebased on the server without invalidating content hashes.
 
 Pixel masks teach root/background, not which roots join at a crossing. A
 threshold proposal must not be treated as expert ground truth without review.
+
+### Rectangle Erase and Optional Size Filtering
+
+Added 2026-12-02; these controls operate only on the label being reviewed.
+
+- **Erase rectangle:** select it, drag a box over unwanted pink background,
+  then release to erase. Dragging shows a dashed box without modifying pixels;
+  Escape cancels the box. The rectangle is clipped to the image at native pixel
+  coordinates, so reverse dragging, zoom and pan do not change the target area.
+- **Round / Square** brushes work for both Add root and Erase. Radius is in
+  source pixels, not screen pixels. Invalid intermediate size input is ignored.
+- **Keep connected regions >= (px area):** enter an integer area such as 50,
+  then click **Preview size filter**. Eight-connected mask regions strictly
+  below that threshold are marked amber. The threshold is inclusive for kept
+  regions and is an area, NOT a root width or brush diameter. No filter is
+  automatic; the default 50 does nothing until Preview and explicit Apply.
+- **Apply filter** removes the marked regions; **Discard preview** keeps the
+  mask unchanged. The preview reports component counts and total pixels being
+  proposed for removal. Analysis runs in a worker with stale-result checks;
+  changing the mask or area setting invalidates the old preview.
+- **Undo edit** (Ctrl+Z / Command+Z) restores one brush stroke, rectangle,
+  imported mask or applied filter. History uses bit-packed patches, bounded
+  to 30 operations and 64 MiB. There is no redo. Closing without approval
+  leaves the saved label unchanged.
+
+Connected thin tips remain part of their larger region; disconnected fine
+roots can be small and can be erased by this filter. Multiple large fragments
+are all retained. A noisy border connected to a root will NOT be removed by a
+small-component filter: use the rectangle or brush for that case. Crossings
+can join components in 2D without establishing biological branching.
+
+Inspect after each applied cleanup. Editing clears the review acknowledgment;
+an active size analysis/preview must be finished and applied/discarded before
+approval. No original pixels, labels in other images, training settings or
+model weights are changed. Testing is deliberately limited to synthetic mask
+geometry and the standalone review window: no full app suite, SAM2/YOLO
+segmentation, GPU job, or model training is run for this change.
+All 17 focused tests passed (8 geometry/history tests and 9 standalone review
+tests). The rectangle and amber-preview layouts were visually checked, including
+an 820 x 640 review window, with no Tk callback errors. Changes are saved
+locally; this label-editor update has not been committed or pushed yet.
 
 ## 2. Configure a Pilot and Export a Job
 
@@ -352,7 +403,8 @@ rsync -av --progress ntanduk@login.hpc.ncsu.edu:/share/maize/ntanduk/plantsegmen
   root_runs/pilot/
 ```
 
-In **Roots / HPC**, select that folder and **Refresh returned run / preview**.
+In **Train**, select that run folder; in **Evaluate & Use**, refresh the
+returned run / validation preview.
 Remote progress is visible after syncing; there is no automatic SSH streaming.
 Local root training refreshes the preview automatically. Pick `best.pth` (or
 `last.pth`) and **Predict current image** to apply overlapping native-resolution

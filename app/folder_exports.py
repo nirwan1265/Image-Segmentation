@@ -44,7 +44,7 @@ class FolderExports:
                              close=int(self.app.s_close_iters.get())).validate()
 
     def segment(self):
-        if self.run is not None or self.app.yolo.busy:
+        if self.run is not None or self.app.yolo.busy or getattr(getattr(self.app,'contrast',None),'busy',False):
             messagebox.showwarning('Folder segmentation', 'A folder/model operation is already running.', parent=self.app.root)
             return
         panel = getattr(self.app, 'text_labels', None)
@@ -219,7 +219,7 @@ class FolderExports:
         runner = run['runner']
         model = runner.model_fingerprint(self.identities)
         config = {k: v for k, v in run['settings'].items() if not k.startswith(('ph_', 'save_'))
-                  and k not in ('yolo', 'text_labels', '_description', '_version', 'halo_erode', 'halo_feather', 'close_iters')
+                  and k not in ('yolo', 'contrast_segmentation', 'text_labels', '_description', '_version', 'halo_erode', 'halo_feather', 'close_iters')
                   and (runner.mode == 'sam2' or not k.startswith('sam_'))}
         config['rotation_angle'] = runner.angle
         if runner.mode == 'tip':
@@ -233,10 +233,16 @@ class FolderExports:
             config['classifier_meta'] = runner.frozen.target_clf_meta
         if runner.mode == 'yolo':
             config['yolo'] = asdict(runner.options)
+        if runner.mode == 'contrast':
+            # Other backend weights, enhancement/color cleanup and training
+            # controls have no influence on deterministic Contrast output.
+            config = dict(segmentation_backend='contrast',rotation_angle=runner.angle,
+                          contrast=asdict(runner.options))
         base = Path(__file__).parent
+        inference_names = ('gui_app.py','batch_inference.py','image_processing.py','contrast_segmentation.py') if runner.mode == 'contrast' else (
+            'gui_app.py','batch_inference.py','image_processing.py','mask_utils.py','tip_segmenter_model.py','yolo_segmentation.py')
         inference_code = {name: resume.digest_file(base/name) for name in
-            ('gui_app.py', 'batch_inference.py', 'image_processing.py', 'mask_utils.py',
-             'tip_segmenter_model.py', 'yolo_segmentation.py')}
+            inference_names}
         export_code = {name: resume.digest_file(base/name) for name in
             ('mask_exports.py', 'batch_phenotypes.py', 'phenotype_measurements.py', 'measurement_overlay.py',
              'export_names.py', 'text_label_geometry.py')}

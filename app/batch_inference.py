@@ -81,7 +81,7 @@ def capture(app):
             setattr(frozen, name, types.MethodType(method.__func__, frozen)
                     if isinstance(method, types.MethodType) else method)
     mode = app.model_type_var.get()
-    options = app.yolo.options() if mode == 'yolo' else None
+    options = app.yolo.options() if mode == 'yolo' else app.contrast.options() if mode == 'contrast' else None
     return Inference(frozen, mode, app.yolo.model if mode == 'yolo' else None,
                      options, Path(app.yolo.loaded_path).name if mode == 'yolo' else '', values)
 
@@ -93,17 +93,24 @@ class Inference:
         self.angle = float(frozen.rot_angle.get()) if frozen.chk_rotate.get() else 0.
 
     def model_fingerprint(self, identities):
+        if self.mode == 'contrast':
+            from contrast_segmentation import ALGORITHM_VERSION
+            return dict(primary=dict(kind='grayscale_threshold',algorithm_version=ALGORITHM_VERSION),
+                        classifier=None,classes=None)
         model = self.yolo if self.mode == 'yolo' else (self.frozen.tipseg_model if self.mode == 'tip' else self.frozen.sam2_model)
         return dict(primary=identities.fingerprint(model),
                     classifier=identities.fingerprint(self.frozen.target_clf) if self.mode == 'sam2' else None,
                     classes=getattr(self.yolo, 'names', None) if self.mode == 'yolo' else None)
 
     def preview(self, rgb):
-        if self.mode == 'tip' or (self.mode == 'yolo' and not self.options.enhance):
+        if self.mode in ('tip','contrast') or (self.mode == 'yolo' and not self.options.enhance):
             return rgb.copy()
         return self.frozen._apply_enhance_pipeline(rgb)
 
     def predict(self, rgb):
+        if self.mode == 'contrast':
+            from contrast_segmentation import predict_masks
+            return predict_masks(rgb,self.options),rgb.copy(),rgb
         if self.mode == 'sam2':
             return self.frozen._segment_sync_for_array(rgb, apply_filter=True)
         if self.mode == 'yolo':

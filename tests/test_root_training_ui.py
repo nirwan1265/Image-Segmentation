@@ -29,9 +29,10 @@ class RootTrainingUITests(unittest.TestCase):
         sam,unet,yolo=object(),object(),object()
         self.app.sam2_model=sam;self.app.tipseg_model=unet;self.app.yolo.model=yolo
         self.app.workspace.pages.select(1)
-        tabs=self.panel.frame.master.master
-        tabs.select(1);self.root.update()
-        self.assertIn('Roots',tabs.tab(tabs.select(),'text'))
+        workflow=self.app.training_workflow
+        workflow.kind.set(workflow.BINARY);workflow.show_kind()
+        workflow.pages.select(0);self.root.update()
+        self.assertIn('Dataset & Label Review',workflow.pages.tab(workflow.pages.select(),'text'))
         self.assertIs(self.app.sam2_model,sam);self.assertIs(self.app.tipseg_model,unet)
         self.assertIs(self.app.yolo.model,yolo)
         self.assertEqual(len(self.panel.tree.get_children()),9)

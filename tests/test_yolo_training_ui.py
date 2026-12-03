@@ -21,6 +21,9 @@ class TrainingUITests(unittest.TestCase):
     def setUp(self):
         fixtures.WorkspaceTests.setUp(self)
         self.app._train_proc=None
+        self.app.target_root=None;self.app.target_root_var.set('')
+        workflow=self.app.training_workflow
+        workflow.kind.set(workflow.OBJECTS);workflow.show_kind();workflow.pages.select(1)
         trainer=self.app.yolo_training
         trainer._active=False;trainer._download_busy=False;trainer.close_when_finished=False
         trainer._process=None;trainer.run_dir=None;trainer.last_checkpoint=None
@@ -89,6 +92,14 @@ class TrainingUITests(unittest.TestCase):
         trainer=self.app.yolo_training
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);self.app.target_root=str(root/'dataset');self.app._ensure_target_dirs()
+            from PIL import Image
+            import numpy as np
+            import target_label_review as labels
+            Image.new('RGB',(64,64),'white').save(root/'dataset/images/test.png')
+            mask=np.zeros((64,64),np.uint8);mask[10:40,10:40]=255
+            Image.fromarray(mask).save(root/'dataset/masks/test_inst01.png')
+            entry=labels.scan(root/'dataset')['entries'][0]
+            labels.save_annotation(root/'dataset',entry,mask)
             weights=root/'base.pt';weights.touch();trainer.weights.set(str(weights));trainer.output.set(str(root/'runs'))
             trainer.device.set('cpu');trainer.epochs.set(1);trainer.size.set(64)
             process=Mock(stdout=io.BytesIO(b''));process.poll.return_value=None

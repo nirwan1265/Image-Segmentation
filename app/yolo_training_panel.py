@@ -99,6 +99,8 @@ class YoloTrainingPanel:
             messagebox.showwarning('Training','Wait for the current training/download to finish.');return
         try:
             if not self.app._ensure_target_dirs():raise ValueError('Choose a corrected-mask dataset folder first.')
+            from target_label_review import require_reviewed
+            require_reviewed(self.app.target_root,allow_empty=self.negatives.get())
             backend.require_ultralytics()
             weights=Path(self.weights.get()).expanduser().resolve()
             if not weights.is_file():raise ValueError('Download or Browse for YOLO segmentation base weights first.')
@@ -124,7 +126,7 @@ class YoloTrainingPanel:
                 '--run-dir',str(self.run_dir),'--weights',str(weights),'--class-name',name,
                 '--epochs',str(epochs),'--size',str(size),'--batch',str(batch),'--lr',str(lr),
                 '--device',device,'--val-fraction',str(validation),'--seed',str(seed),
-                '--stop-file',str(self.run_dir/'stop.requested')]
+                '--stop-file',str(self.run_dir/'stop.requested'),'--require-reviewed']
             if not self.negatives.get():command.append('--exclude-negatives')
             if self.approximate.get():command.append('--allow-approximation')
             self.app._append_train_log('Launching YOLO segmentation training on '+device)

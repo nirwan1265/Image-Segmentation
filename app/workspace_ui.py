@@ -274,7 +274,7 @@ class WorkspaceShell:
     def show_guide(self):
         messagebox.showinfo('Workspace guide',
             'SEGMENTATION\n'
-            'Setup: select SAM2, YOLO, or Custom; load its model and image.\n'
+            'Setup: select SAM2, YOLO, Custom, or Contrast (thresholding, no weights).\n'
             'YOLO has independent downloads, classes, and inference settings.\n'
             'Adjust: preview image enhancements.\n'
             'Export: choose measurements and save masks or batches.\n'
@@ -405,9 +405,9 @@ class WorkspaceShell:
             return
         sr = getattr(self.app, 'sr', None)
         masks = sr.masks if sr is not None else []
-        has_yolo = bool(masks and (masks[0].get('meta') or {}).get('source') == 'yolo')
+        has_objects = bool(masks and (masks[0].get('meta') or {}).get('source') in ('yolo','contrast'))
         self.region_hint.configure(text='Ctrl/Cmd + click to select multiple regions.' +
-                                   ('' if has_yolo else '\nFirst row shows the all-region overlay.'))
+                                   ('' if has_objects else '\nFirst row shows the all-region overlay.'))
         selected = tuple(i for i in self.app.lb.curselection() if i < len(masks))
         if hasattr(self.app, 'phenotypes'):
             self.app.phenotypes.selection_changed(selected)

@@ -6,19 +6,40 @@ project root, which is kept untouched for reference.
 
 ## Workspace Layout
 
-### Roots / HPC Training
+Training modules: `training_workflow.py` builds the three steps;
+`target_review_panel.py` and `target_label_review.py` review saved objects and
+negatives; `root_training_panel.py` retains the compatible binary-mask/native
+training adapter. Existing model/trainer filenames remain valid.
 
-The **Model training** workspace now has **U-Net / YOLO** and **Roots / HPC**
-subtabs. Roots has its own source/label/run paths, full-resolution label review
-and brushes, explicit per-image approval, group-aware splits, U-Net/ResNet34
-training, validation previews and Slurm export. It does not change SAM2/YOLO
-or leaf-model settings. Export is file generation, not remote submission.
+### Dataset Review, Train, Evaluate & Use
+
+The **Model training** workspace has three steps: **Dataset & Label Review**,
+**Train**, and **Evaluate & Use**, for any foreground shape. Select **One
+foreground mask per image** for native tiled-U-Net/HPC, or **Separate masks
+per object** for classic U-Net or YOLO. These are dataset formats, not biological
+categories. State is preserved when switching; data and checkpoints are never
+silently converted. See [the training workflow guide](../docs/TRAINING_WORKFLOW.md).
+
+Both formats have native mask review, rectangle erasing, round/square brushes,
+size-filter previews and explicit approval. Object masks remain separate;
+classic U-Net combines them only during training, while YOLO keeps instances.
+Explicit NO-target images are reviewed too. Changed image/mask hashes require
+reapproval. The native workflow retains group-aware splits, fixed validation
+previews, optimizer resume and Slurm export. Export is file generation, not
+remote submission. The previous `root_*` files/formats remain compatible.
 
 See [the full root/HPC guide](../docs/ROOT_TRAINING_HPC.md) for the independent
 server Conda environment and `/share/maize/ntanduk/plantsegmenter` layout.
 Returned root checkpoints can predict the current Segmentation image through
 overlapping tiles. They segment visible roots; root tracing/branch identity
 and biological measurement validation are not implemented by this feature.
+
+Root label review includes **Erase rectangle**, **Round/Square** brushes with
+source-pixel radius and footprint cursor, optional preview/apply connected-region
+area filtering, and bounded **Undo edit** history. Amber means proposed removal;
+it does not change labels until Apply. No largest-component rule is applied.
+Edits stay in memory until explicit approval, and every edit clears the review
+acknowledgment. Original images are never modified by these cleanup tools.
 
 The current UI has four top-level workspaces: **Segmentation**, **Model
 training**, **Leaf completion**, and **Leaf unfolding**. Training and shape
@@ -31,6 +52,24 @@ Segmentation uses an image-editor layout:
 - **Right dock:** Regions (editing and selection statistics), Color filter, or Traits (measured phenotypes).
 - **Header:** persistent open, segment, and export actions.
 - **Footer:** status, file/model information, undo count, and Quick guide.
+
+### Contrast (No Trained Model)
+
+**Setup > Contrast** adds grayscale threshold segmentation alongside SAM2,
+YOLO and Custom. Pick dark objects on a light background (default <205), or
+light objects on a dark background (preset >50), adjust the cutoff, and click
+**Segment**. Native-resolution processing uses no weights or GPU and bypasses
+the image-adjustment and leaf-color pipelines. Area cleanup is off at the
+default 0; connected-region splitting is optional and no largest-only filter
+is used. The first returned mask is a real selectable foreground mask.
+
+Single images and Segment folder use the same `contrast_segmentation.py`
+function. `contrast_panel.py` owns independent controls and queued CPU work;
+`batch_inference.py` snapshots its options for folder runs. Backend metadata,
+settings (`contrast_segmentation`, distinct from the old brightness/contrast
+knob), resume fingerprints and normal exports are preserved. Thresholding can
+include shadows/debris/text and is not root-specific recognition. Changes are
+saved locally; no commit/push is made for this addition yet.
 
 Use **Focus canvas** to temporarily hide the docks. Advanced adjustment and
 inference sections expand on demand; hiding them does not disable their
@@ -231,8 +270,8 @@ and [the staged integration log](../docs/YOLO_INTEGRATION.md).
 
 ### Train U-Net Or YOLO
 
-Use **Train with** in Model training to switch between the existing U-Net
-trainer and the new independent YOLO segmentation trainer. Choose the shared
+Select **Separate masks per object**, then **Train > Model family** to switch
+between the existing classic U-Net trainer and independent YOLO trainer. Choose the shared
 annotation dataset, correct your SAM2 masks and save **all** intended target
 instances for each image. U-Net learns their union; YOLO preserves each as an
 object, with one user-named class per dataset in this version.
@@ -242,7 +281,9 @@ batch, learning rate, device and validation split controls. Each run produces
 a checked YOLO dataset, conversion report, metrics and best/last checkpoints.
 Stop finishes the active epoch; **Load trained YOLO** routes its best checkpoint
 to YOLO inference without unloading SAM2/custom models. U-Net `.pth` training
-and weights-only resume remain unchanged. Missing/cropped masks and unsupported
+and checkpoint formats remain compatible. Classic U-Net now has an explicit
+starting-weights path with strict architecture checks and a fresh optimizer.
+Missing/cropped masks and unsupported
 polygon topology are not silently "fixed"; holes/fragments require explicitly
 opting into approximation. Keep independent source plants for validation.
 
