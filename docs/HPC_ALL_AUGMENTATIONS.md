@@ -29,11 +29,9 @@ cd /share/maize/ntanduk/plantsegmenter
 git pull --ff-only
 
 ENV_PREFIX=/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
-if [ -x "$ENV_PREFIX/bin/python" ]; then
-  echo "Reusing existing environment: $ENV_PREFIX"
-else
-  bash hpc/setup_root_env.sh "$PWD" "$ENV_PREFIX"
-fi
+
+# First installation only. If this environment already exists, skip creation.
+conda env create -p "$ENV_PREFIX" -f environment-root-hpc.yml
 
 conda activate "$ENV_PREFIX"
 export PLANTSEG_ENV="$ENV_PREFIX" PLANTSEG_PY="$ENV_PREFIX/bin/python"
@@ -44,13 +42,21 @@ python app/root_dataset.py check \
   --work root_dataset --source-root root_images
 ```
 
-The setup helper creates a Python 3.11 prefix under `/usr/local/usrapps`, installs
-the matched CUDA torch/torchvision pair and headless training requirements, and
-refuses to overwrite an existing prefix. It does not install into base or
-`biodes-gpu`. If Conda is not available, load your site's Conda module first.
+`-p` selects the exact environment directory; `-f` selects the YAML definition.
+The Linux GPU YAML installs Python 3.11, exact PyTorch 2.11.0+cu128 /
+torchvision 0.26.0+cu128 builds and headless training requirements. It does not
+install into base or `biodes-gpu`. It is not the macOS/full-GUI environment.
+If the prefix already exists, skip `conda env create` and just activate it;
+do not remove or overwrite it. `hpc/setup_root_env.sh` remains an alternative,
+not an additional required step. If Conda is unavailable, load your site's module.
 If the existing environment is incomplete, stop and choose a new prefix rather
 than deleting or overwriting it. The server must have network access during
 initial installation; native training itself does not download pretrained weights.
+
+The YAML/prefix/pin checks and existing HPC-export/setup checks passed (eight
+focused tests). CUDA wheels were checked against the official PyTorch indexes.
+A fresh Linux environment install is not run from the Mac; creation and the
+GPU preflight still happen in the user's authenticated HPC session.
 
 The earlier GPU probe passed on the user's RTX PRO 6000 Blackwell allocation.
 This publication does not rerun that server test; each generated Slurm script

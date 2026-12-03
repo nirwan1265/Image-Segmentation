@@ -286,13 +286,16 @@ On the SERVER, after loading the site's Conda/Miniforge module if needed:
 
 ```bash
 cd /share/maize/ntanduk/plantsegmenter
-bash hpc/setup_root_env.sh "$PWD" /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
+conda env create -p /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu \
+  -f environment-root-hpc.yml
 conda activate /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
 python -m pip check
 ```
 
-The setup script creates a NEW prefix, refuses to overwrite an existing one,
-and uses its absolute Python for every pip command. It does not update base,
+The YAML is the direct Linux GPU setup: `-p` is the exact installation path,
+`-f` the environment definition. If the prefix already exists, skip creation
+and activate it. The older `hpc/setup_root_env.sh` remains an alternative and
+refuses to overwrite an existing prefix. Neither approach updates base,
 the existing `biodes-gpu` environment, SAM2, or YOLO. Installation requires
 network access and available quota; run on the site's approved setup node.
 
@@ -316,11 +319,12 @@ No existing environment is moved or deleted. This location correction was
 made on 2026-12-02 and verified by all 29 root-workflow tests, including a
 mocked setup that checks the separate prefix without installing packages.
 
-It installs Python 3.11/Tk, the matched PyTorch 2.11.0 / torchvision 0.26.0
+The YAML installs Python 3.11 and the matched PyTorch 2.11.0 / torchvision 0.26.0
 CUDA 12.8 wheels, and `requirements-root-hpc.txt`. This uses headless OpenCV
 to avoid a server dependency on OpenCV's Qt/GL windows. The app uses Tk/Pillow,
 not OpenCV's window system. Model/encoder downloads are not required by root
-training. A package freeze is recorded beside the environment.
+training. The alternative shell installer also includes Tk and writes a package
+freeze to the project; the headless YAML does not need Tk or a display server.
 
 The server's NVIDIA driver still must support the chosen CUDA wheels and GPU.
 Loading a CUDA module is not proof of PyTorch GPU compatibility. See the

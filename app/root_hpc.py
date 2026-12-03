@@ -101,11 +101,13 @@ srun --kill-on-bad-exit=1 "$PY" -u app/root_trainer.py --config {shlex.quote(rem
         (destination/name).write_text((setup_source/name).read_text())
     (destination/'README.txt').write_text(
         'ROOT GPU JOB FILES - review preflight is mandatory before training\n\n'
-        f'1. Copy the current app/ and hpc/ source plus requirements-root-hpc.txt to {root}.\n'
+        f'1. Copy current app/, hpc/, requirements-root-hpc.txt and environment-root-hpc.yml to {root}.\n'
         f'2. Copy original root_images/ to {config["source_root"]}.\n'
         f'3. Copy the reviewed label workspace (manifest.json + masks/) to {config["work"]}.\n'
         f'4. Copy this kit to {PurePosixPath(remote_config).parent} (config: {remote_config}).\n'
-        f'5. On the login node: cd {root}; mkdir -p logs; bash hpc/setup_root_env.sh {root} {remote_env}\n'
+        f'5. On the setup/login node: cd {root}; mkdir -p logs\n'
+        f'   First installation only: conda env create -p {remote_env} -f environment-root-hpc.yml\n'
+        '   If the environment already exists, skip creation and activate it.\n'
         f'   Activate: conda activate {remote_env}\n'
         f'6. Submit: sbatch {PurePosixPath(remote_config).parent}/train_roots.slurm\n'
         f'7. Results: {config["run_dir"]}. Copy back best.pth, preview.png, status.json, metrics.csv.\n'

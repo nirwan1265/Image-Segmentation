@@ -1,0 +1,21 @@
+# Linux x86_64 NVIDIA GPU training only; run from the project root.
+# conda env create -p /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu -f environment-root-hpc.yml
+# No name/prefix is embedded: -p controls the exact installation location.
+# This does not install SAM2/YOLO, download weights or modify the base environment.
+channels:
+  - conda-forge
+  - nodefaults
+variables:
+  PYTHONNOUSERSITE: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  MPLBACKEND: Agg
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # Exact CUDA builds prevent pip from selecting CPU/other-CUDA variants.
+      # Official wheels: https://download.pytorch.org/whl/cu128/
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.11.0+cu128
+      - torchvision==0.26.0+cu128
+      - -r requirements-root-hpc.txt

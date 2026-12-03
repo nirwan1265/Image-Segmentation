@@ -74,6 +74,19 @@ for transferring approved labels, creating/reusing
 `/usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu`, and generating a unique
 Slurm job/run with all augmentation types enabled. Earlier pilots are preserved.
 
+For a **new Linux NVIDIA training environment**, run from the server project root:
+
+```bash
+conda env create -p /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu \
+  -f environment-root-hpc.yml
+conda activate /usr/local/usrapps/maize/ntanduk/plantsegmenter-gpu
+```
+
+`-p` specifies the exact directory; `-f` installs the YAML's packages. The file
+pins the CUDA 12.8 torch/torchvision builds and includes headless training
+requirements. It is separate from the Mac/full-app YAML. If this prefix already
+exists, **skip creation and activate it**; base and other environments stay unchanged.
+
 ### Unified Training Workflow - 2026-12-03
 
 **Model training** now uses three steps for any foreground shape, not a
