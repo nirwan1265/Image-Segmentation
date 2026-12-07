@@ -12,6 +12,8 @@ Interactive plant image segmentation and phenotype-focused model training.
 
 Segment an image, review the detected regions, and inspect an individual kernel.
 The guide below shows the SAM2 parameters used and the isolated kernel boundary.
+In **2 — Inspect an individual kernel**, callout **4 — Get the phenotypes**
+points to the **Traits** tab for the selected kernel’s measurements.
 Click the image to view it at full size.
 
 [![Segment: SAM2 parameters, segmented maize kernels and an individual kernel](../docs/images/segment-guide.png)](../docs/images/segment-guide.png)

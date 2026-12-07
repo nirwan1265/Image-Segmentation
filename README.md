@@ -57,7 +57,9 @@ completion and unfolding. Click any guide to view it at full size.
 Open an image, choose your segmentation backend, and click **Segment**. Review
 the regions, inspect individual objects, and export the results you want to keep.
 The example below shows maize kernels, the SAM2 settings used, and one isolated
-kernel. Automatic results should be reviewed before measurement or training.
+kernel. In **2 — Inspect an individual kernel**, follow callout **4 — Get the
+phenotypes** to the **Traits** tab to view measurements for the selected kernel.
+Automatic results should be reviewed before measurement or training.
 
 [![Segment: parameters, segmented maize kernels and an individual kernel](docs/images/segment-guide.png)](docs/images/segment-guide.png)
 
