@@ -2,6 +2,14 @@
 
 Interactive plant image segmentation and phenotype-focused model training.
 
+## Segment
+
+Segment an image, review the detected regions, and inspect an individual kernel.
+The guide below shows the SAM2 parameters used and the isolated kernel boundary.
+Click the image to view it at full size.
+
+[![Segment: SAM2 parameters, segmented maize kernels and an individual kernel](docs/images/segment-guide.png)](docs/images/segment-guide.png)
+
 This project provides a desktop GUI app for:
 
 - Loading SAM2 checkpoints/bundles and segmenting plant images
@@ -35,19 +43,14 @@ app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
 
-### Short Tutorial Preparation - 2026-12-07
+### Know Your Workspace
 
 [![Plant Segmenter workspace guide: seven numbered panel callouts](docs/images/workspace-guide.png)](docs/images/workspace-guide.png)
 
-Click the guide for a larger view. This AI-assisted annotated overview is based
-on an actual app screenshot; small interface text may differ from the live app.
+Click the guide for a larger view of the main panels and controls.
 It shows the empty workspace, not a loaded model or segmentation result.
 
-The [tutorial production guide](docs/TUTORIALS.md) includes three planned
-60-80 second demonstrations: basic leaf segmentation (bundle already loaded),
-image adjustments and shape-based leaf completion. **The videos are not yet
-recorded:** desktop capture remains unavailable. No media has been uploaded
-to a hosting service.
+See the [tutorial guide](docs/TUTORIALS.md) for workflow notes and planned walkthroughs.
 
 ### Selectable Training Augmentation - 2026-12-03
 
