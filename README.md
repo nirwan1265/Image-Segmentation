@@ -35,6 +35,20 @@ app and choose backends later. Model checkpoints are obtained separately.
 
 ## Phenotyping Workspace
 
+### Short Tutorial Preparation - 2026-12-07
+
+[![Plant Segmenter workspace guide: seven numbered panel callouts](docs/images/workspace-guide.png)](docs/images/workspace-guide.png)
+
+Click the guide for a larger view. This AI-assisted annotated overview is based
+on an actual app screenshot; small interface text may differ from the live app.
+It shows the empty workspace, not a loaded model or segmentation result.
+
+The [tutorial production guide](docs/TUTORIALS.md) includes three planned
+60-80 second demonstrations: basic leaf segmentation (bundle already loaded),
+image adjustments and shape-based leaf completion. **The videos are not yet
+recorded:** desktop capture remains unavailable. No media has been uploaded
+to a hosting service.
+
 ### Selectable Training Augmentation - 2026-12-03
 
 In **Model training > One foreground mask per image > Train**, the native
