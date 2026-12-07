@@ -6,6 +6,7 @@ The front-page README now uses still-image guides:
 
 - [Workspace overview](images/workspace-guide.png)
 - [Segment: parameters and an individual kernel](images/segment-guide.png)
+- [Custom model: collect tip targets, train and inspect predictions](images/custom-model-guide.png)
 - [Complete a leaf: region selection, shape fitting and preview](images/leaf-completion-guide.png)
 
 The scripts below remain available as planning notes for possible future videos.

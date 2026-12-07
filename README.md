@@ -61,6 +61,21 @@ kernel. Automatic results should be reviewed before measurement or training.
 
 [![Segment: parameters, segmented maize kernels and an individual kernel](docs/images/segment-guide.png)](docs/images/segment-guide.png)
 
+## Train for Your Region of Interest
+
+Define the region you want to measure, rather than always segmenting the whole
+organ. In this example, leaves are segmented first and the tip regions are
+reviewed and collected across many samples to build a custom training dataset.
+After training, the custom model is loaded to target the annotated leaf-tip
+region directly.
+
+[![Custom model: segment leaves, collect reviewed tip examples, train and inspect the predicted tip](docs/images/custom-model-guide.png)](docs/images/custom-model-guide.png)
+
+The tip is one example: users define their own targets through reviewed masks.
+See the [training workflow](docs/TRAINING_WORKFLOW.md) for dataset review,
+training and evaluation. This illustration shows the workflow and one result,
+not a benchmark of accuracy across samples.
+
 ## Completing Incomplete Segments
 
 Select a leaf region, open **Leaf completion**, choose a shape, and click
