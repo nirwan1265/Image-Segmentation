@@ -1,5 +1,15 @@
 # Short Video Tutorials
 
+## Still-Image Walkthroughs
+
+The front-page README now uses still-image guides:
+
+- [Workspace overview](images/workspace-guide.png)
+- [Segment: parameters and an individual kernel](images/segment-guide.png)
+- [Complete a leaf: region selection, shape fitting and preview](images/leaf-completion-guide.png)
+
+The scripts below remain available as planning notes for possible future videos.
+
 Production draft, 2026-12-07. The annotated overview is saved below. Video
 recordings are not available yet: the desktop capture service still fails to
 start, including after a Codex restart. No demonstration footage has been

@@ -184,7 +184,7 @@ Paddle runs only in that separate CPU subprocess; no Paddle dependency was
 added to the SAM2/YOLO environment. If necessary, browse to the independent
 environment's Python. Recognition is local and never approves a reading just
 because its confidence is high. Details and limitations:
-[root guide](../README.md#reviewed-text-labels-pp-ocrv6) and
+[root guide](../docs/DETAILED_GUIDE.md#reviewed-text-labels-pp-ocrv6) and
 [implementation/testing log](../docs/TEXT_LABEL_WORKFLOW.md).
 
 New modules: `text_labels.py` (native review/controller),
@@ -193,7 +193,7 @@ New modules: `text_labels.py` (native review/controller),
 helpers propagate labels without modifying SAM2 or YOLO model internals.
 
 The redesign uses Tkinter/ttk and the existing callbacks, not an embedded
-browser. See [the root README](../README.md#phenotyping-workspace) for setup,
+browser. See [the root README](../docs/DETAILED_GUIDE.md#phenotyping-workspace) for setup,
 the dated change log, and checks; see [the handoff log](../docs/UI_REDESIGN.md)
 for saved checkpoints and test limitations. No commits were made for this
 redesign.
@@ -213,9 +213,9 @@ Create it once, activate it again in each new terminal. The full environment
 includes Python 3.11, Tk, core app packages, SAM2 and YOLO; do not recreate it
 each time or install these into `base`. The smaller `environment.yml` remains
 an alternative without the two backends. Do not create both with the same name.
-See the root [complete Conda setup](../README.md#complete-conda-setup-sam2-and-yolo)
+See the root [complete Conda setup](../docs/DETAILED_GUIDE.md#complete-conda-setup-sam2-and-yolo)
 for daily use, verification and platform limitations, or the
-[basic quick start](../README.md#conda-quick-start-recommended) for optional-backend
+[basic quick start](../docs/DETAILED_GUIDE.md#conda-quick-start-recommended) for optional-backend
 installation. Unrelated experimental helpers
 are in `requirements-extras.txt`, not the app's default install.
 
@@ -239,7 +239,7 @@ importable (`sam2.build_sam`, `sam2.automatic_mask_generator`); set
 `SAM2_CONFIG_DIR` if its configs aren't next to the checkpoint.
 Installing `requirements.txt` alone does not install SAM2; `environment-full.yml`
 does include it. Follow the
-[installation guide](../README.md#installation), including the separate SAM2
+[installation guide](../docs/DETAILED_GUIDE.md#installation), including the separate SAM2
 step, using the same Python environment that launches this app.
 
 The package can also be imported from the project root (`import app`,
@@ -275,7 +275,7 @@ Refine remains explicitly SAM2-specific; the other mask editing tools are shared
 Stock COCO models are not trained for individual leaves/kernels/lesions.
 YOLO training from corrected masks is now available in **Model training**;
 normal YOLO segmentation does not perform hidden-shape completion.
-See [setup, limitations, licensing, and troubleshooting](../README.md#yolo-segmentation)
+See [setup, limitations, licensing, and troubleshooting](../docs/DETAILED_GUIDE.md#yolo-segmentation)
 and [the staged integration log](../docs/YOLO_INTEGRATION.md).
 
 ### Train U-Net Or YOLO
@@ -302,7 +302,7 @@ individual visible NVIDIA GPUs, and Apple MPS. Auto chooses CUDA GPU 0, then
 MPS, then CPU. Explicit unavailable choices error; multi-GPU training is not
 automatic. Reload SAM2/custom weights when changing their inference device.
 
-See the [complete corrected-mask workflow and CLI](../README.md#corrected-masks-to-yolo)
+See the [complete corrected-mask workflow and CLI](../docs/DETAILED_GUIDE.md#corrected-masks-to-yolo)
 and [training implementation/testing log](../docs/YOLO_TRAINING.md).
 
 ## Phenotyping
