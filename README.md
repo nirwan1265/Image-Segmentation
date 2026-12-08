@@ -63,6 +63,44 @@ Automatic results should be reviewed before measurement or training.
 
 [![Segment: parameters, segmented maize kernels and an individual kernel](docs/images/segment-guide.png)](docs/images/segment-guide.png)
 
+## Get the Phenotypes
+
+Select a segmented region and open the **Traits** tab. Use **All-region table**
+to compare objects and **Export image phenotypes CSV** to save their measurements.
+The available measurement groups are listed below; enable the groups you need.
+
+### Size and shape
+
+| Phenotype group | Measurements |
+| --- | --- |
+| Area | Mask area, contour area and convex-hull area; observed and estimated/completed area reported separately |
+| Length and width | Principal-axis length and width; maximum and 95th-percentile cross-sectional width; image-axis bounding-box dimensions |
+| Caliper dimensions | Minimum-area rotated-box length and width; maximum Feret diameter; equivalent-circle diameter |
+| Shape | Aspect ratio, eccentricity, solidity, extent and circularity |
+| Boundary | Perimeter, convex-hull perimeter, perimeter-to-hull ratio, simplified outline vertex count and longest straight-edge fraction |
+| Position and orientation | Centroid coordinates and principal-axis orientation |
+| Mask structure | Connected-component count, hole count and hole area |
+
+Lengths are in **pixels** and areas in **pixels²** until you set a valid
+**pixels-per-millimeter scale**. Calibrated lengths and areas are also exported
+in **mm** and **mm²**; positions remain image pixel coordinates and angles are
+in degrees. These are **2D image measurements**, not volume or biomass estimates.
+
+### Color and vegetation indices
+
+| Phenotype group | Measurements |
+| --- | --- |
+| RGB color | Mean, median, sum and standard deviation of each red, green and blue channel |
+| HSV color | Mean, median, sum and standard deviation of hue, saturation and value; circular mean hue; hue and saturation variance |
+| CIELAB color | Mean L*, a* and b*; fraction of pixels with a* > 0 |
+| RGB vegetation indices | Mean excess green (ExG), excess red (ExR), ExG − ExR and green leaf index (GLI); fraction with G > R and G > B |
+| Measurement quality | Border contact, small/thin masks, multiple components, holes, ambiguous orientation and estimated-geometry flags |
+
+Color measurements use observed pixels within the mask; known completion-added
+pixels are excluded. RGB indices depend on lighting and camera settings and are
+not direct chlorophyll or nutrient measurements. Review segmentation and QC
+flags before comparing samples. See [measurement details](docs/PHENOTYPING.md).
+
 ## Train for Your Region of Interest
 
 Define the region you want to measure, rather than always segmenting the whole
@@ -92,3 +130,19 @@ pixels. Added geometry is an estimate, not observed tissue.
 Explore [completion details](docs/LEAF_SHAPE_FITTING.md),
 [measurements and calibration](docs/PHENOTYPING.md), or the
 [full technical guide](docs/DETAILED_GUIDE.md).
+
+## Repository layout
+
+| Folder | Contents |
+| --- | --- |
+| `app/` | Maintained application and inference/training modules |
+| `docs/` | Installation, workflow guides and README figures |
+| `image_examples/` | Example images and historical image/mask exports |
+| `SAM_bundle/` | Local SAM2 bundles; model weights are not committed |
+| `examples/`, `hpc/` | Current reproducible examples and server workflows |
+| `tests/`, `experiments/` | Maintained tests and OCR evaluation scripts |
+| `old_files/` | Earlier scripts, notebooks, models and research assets |
+
+Start the maintained app with `python app/plant_segmenter.py` from the repository
+root. Archived scripts retain their historical paths; see the
+[relocation map](old_files/MOVED_FILES.tsv) when revisiting an older workflow.

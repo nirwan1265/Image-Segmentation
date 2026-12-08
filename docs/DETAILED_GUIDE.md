@@ -40,7 +40,7 @@ This project provides a desktop GUI app for:
 python app/plant_segmenter.py
 ```
 
-The root-level `plant_segmenter.py` is the older single-file implementation.
+The archived `old_files/plant_segmenter.py` is the older single-file implementation.
 Use the modular app in `app/` for current development. See
 [the app guide](../app/README.md) for the module map and portable batch-results workflow.
 
@@ -229,7 +229,7 @@ With original images already on the server, `python hpc/install_root_pilot.py`
 creates `root_dataset/manifest.json` and the `hpc_job/` configuration/script
 without overwriting existing work. It does not approve labels or submit jobs.
 Root training does
-**not** require SAM2 or `sam2_bundle.pt`.
+**not** require SAM2 or `SAM_bundle/sam2_bundle.pt`.
 
 **Root label-review cleanup (2026-12-02):** drag **Erase rectangle** over noisy
 background, or choose a **Round/Square** add/erase brush with a visible cursor
@@ -893,7 +893,7 @@ Anaconda's `bin/python` in `base`. To run without activating the terminal:
 conda run --no-capture-output -n plant-segmenter python app/plant_segmenter.py
 ```
 
-In the app, use **SAM2 > Load bundle** for `sam2_bundle.pt`. For YOLO, use
+In the app, use **SAM2 > Load bundle** for `SAM_bundle/sam2_bundle.pt`. For YOLO, use
 **Download** for an official segmentation base or **Browse/Load** for trusted
 trained `.pt` weights. A SAM2 bundle is not a YOLO checkpoint; model weights
 are separate from installing the backends. Stock YOLO COCO weights do not
@@ -1116,7 +1116,7 @@ a graphical session.
 This step is needed for SAM2 mode, not for YOLO or custom-model inference.
 
 **Installing `requirements.txt` does not install the SAM2 implementation.**
-A checkpoint such as `sam2_bundle.pt` contains model data, not the Python
+A checkpoint such as `SAM_bundle/sam2_bundle.pt` contains model data, not the Python
 `sam2` package.
 
 With the same environment still active, install Meta's implementation:
@@ -1767,7 +1767,7 @@ real-world accuracy.
 
 ## Notes
 
-- Legacy GUI variants were moved to `old_models/`.
+- Legacy GUI variants were moved to `old_files/old_models/`.
 - Main development target is `app/plant_segmenter.py` and its supporting modules.
 - Root-level scripts include older implementations and experiments; do not assume they behave identically to the modular app.
 - Images and binary masks used together must share the same pixel coordinates and dimensions. Crop both using the same bounding box; do not resize a full-image mask onto an unrelated cropped image.

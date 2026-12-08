@@ -33,9 +33,9 @@ __pycache__/
 *.pdmodel
 
 # Current non-model files at or above the 25,000,000-byte commit limit.
-/Figures/All_figs.key
-/example_image/tif/
-/image_folder/E14_H14.tif
+/old_files/Figures/All_figs.key
+/image_examples/example_image/tif/
+/image_examples/image_folder/E14_H14.tif
 
 # Root image collections, reviewed labels, server job kits and training runs.
 /root_images/
@@ -46,3 +46,8 @@ __pycache__/
 /root_environment_freeze.txt
 /cache/
 /logs/
+
+# Archived local outputs and private scratch files remain local.
+/old_files/local_only/
+/old_files/Leaf_auricle_output/
+/old_files/ocr_test_results/

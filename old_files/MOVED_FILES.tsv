@@ -1,0 +1,293 @@
+previous_path	current_path
+.71267_Leaf_AngleAuricle_1_2023-07-28-05-58-27.jpg.icloud	old_files/.71267_Leaf_AngleAuricle_1_2023-07-28-05-58-27.jpg.icloud
+.71408_Leaf_AngleAuricle_1_2023-07-28-06-00-47.jpg.icloud	old_files/.71408_Leaf_AngleAuricle_1_2023-07-28-06-00-47.jpg.icloud
+.annotated_image.jpg.icloud	old_files/.annotated_image.jpg.icloud
+.ipynb_checkpoints/FASTSAM-checkpoint.ipynb	old_files/.ipynb_checkpoints/FASTSAM-checkpoint.ipynb
+.ipynb_checkpoints/Image enhance-checkpoint.ipynb	old_files/.ipynb_checkpoints/Image enhance-checkpoint.ipynb
+.ipynb_checkpoints/Segment-checkpoint.ipynb	old_files/.ipynb_checkpoints/Segment-checkpoint.ipynb
+.ipynb_checkpoints/Untitled-checkpoint.ipynb	old_files/.ipynb_checkpoints/Untitled-checkpoint.ipynb
+.ipynb_checkpoints/Untitled1-checkpoint.ipynb	old_files/.ipynb_checkpoints/Untitled1-checkpoint.ipynb
+.ipynb_checkpoints/plant_segmenter-checkpoint.py	old_files/.ipynb_checkpoints/plant_segmenter-checkpoint.py
+.ipynb_checkpoints/plant_segmenter_neat-checkpoint.py	old_files/.ipynb_checkpoints/plant_segmenter_neat-checkpoint.py
+.ipynb_checkpoints/segmentation_Meta2-checkpoint.ipynb	old_files/.ipynb_checkpoints/segmentation_Meta2-checkpoint.ipynb
+71408_Leaf_AngleAuricle_1_2023-07-28-06-00-47.jpg	image_examples/71408_Leaf_AngleAuricle_1_2023-07-28-06-00-47.jpg
+A1_D1.png	image_examples/A1_D1.png
+A6_D6.png	image_examples/A6_D6.png
+FASTSAM.ipynb	old_files/FASTSAM.ipynb
+FastSAM	old_files/FastSAM
+Figures/FIg1.png	old_files/Figures/FIg1.png
+Figures/Fig2.png	old_files/Figures/Fig2.png
+Figures/Fig3.png	old_files/Figures/Fig3.png
+Figures/Fig4.png	old_files/Figures/Fig4.png
+Figures/Fig5.png	old_files/Figures/Fig5.png
+Image enhance.ipynb	old_files/Image enhance.ipynb
+K_MEMA092.jpg	image_examples/K_MEMA092.jpg
+Plant_Segmentation_Presentation.pptx	old_files/Plant_Segmentation_Presentation.pptx
+Segment.ipynb	old_files/Segment.ipynb
+Untitled.ipynb	old_files/Untitled.ipynb
+Untitled1.ipynb	old_files/Untitled1.ipynb
+ara1.csv	old_files/ara1.csv
+ara2012_plant003_rgb.image.png	image_examples/ara2012_plant003_rgb.image.png
+ara2012_plant003_rgb.mask_bundle.json	image_examples/ara2012_plant003_rgb.mask_bundle.json
+ara2012_plant003_rgb.png	image_examples/ara2012_plant003_rgb.png
+ara2012_plant003_rgb.segmented.png	image_examples/ara2012_plant003_rgb.segmented.png
+create_presentation.py	old_files/create_presentation.py
+ellipse_clean.py	old_files/ellipse_clean.py
+ellipse_completion.py	old_files/ellipse_completion.py
+example_image/A10_D10.png	image_examples/example_image/A10_D10.png
+example_image/A11_D11.png	image_examples/example_image/A11_D11.png
+example_image/A12_D12.png	image_examples/example_image/A12_D12.png
+example_image/A13_D13.png	image_examples/example_image/A13_D13.png
+example_image/A14_D14.png	image_examples/example_image/A14_D14.png
+example_image/A15_D15.png	image_examples/example_image/A15_D15.png
+example_image/A16_D16.png	image_examples/example_image/A16_D16.png
+example_image/A17_D17.png	image_examples/example_image/A17_D17.png
+example_image/A1_D1.png	image_examples/example_image/A1_D1.png
+example_image/A2_D2.png	image_examples/example_image/A2_D2.png
+example_image/A3_D3.png	image_examples/example_image/A3_D3.png
+example_image/A4_D4.png	image_examples/example_image/A4_D4.png
+example_image/A5_D5.png	image_examples/example_image/A5_D5.png
+example_image/A6_D6.png	image_examples/example_image/A6_D6.png
+example_image/A7_D7.png	image_examples/example_image/A7_D7.png
+example_image/A8_D8.png	image_examples/example_image/A8_D8.png
+example_image/A9_D9.png	image_examples/example_image/A9_D9.png
+example_image/E10_H10.png	image_examples/example_image/E10_H10.png
+example_image/E11_H11.png	image_examples/example_image/E11_H11.png
+example_image/E12_H12.png	image_examples/example_image/E12_H12.png
+example_image/E13_H13.png	image_examples/example_image/E13_H13.png
+example_image/E14_H14.png	image_examples/example_image/E14_H14.png
+example_image/E15_H15.png	image_examples/example_image/E15_H15.png
+example_image/E16_H16.png	image_examples/example_image/E16_H16.png
+example_image/E17_H17.png	image_examples/example_image/E17_H17.png
+example_image/E1_H1.png	image_examples/example_image/E1_H1.png
+example_image/E2_H2.png	image_examples/example_image/E2_H2.png
+example_image/E3_H3.png	image_examples/example_image/E3_H3.png
+example_image/E4_H4.png	image_examples/example_image/E4_H4.png
+example_image/E5_H5.png	image_examples/example_image/E5_H5.png
+example_image/E6_H6.png	image_examples/example_image/E6_H6.png
+example_image/E7_H7.png	image_examples/example_image/E7_H7.png
+example_image/E8_H8.png	image_examples/example_image/E8_H8.png
+example_image/E9_H9.png	image_examples/example_image/E9_H9.png
+example_image/images/A10_D10.png	image_examples/example_image/images/A10_D10.png
+example_image/images/A12_D12.png	image_examples/example_image/images/A12_D12.png
+example_image/images/A13_D13.png	image_examples/example_image/images/A13_D13.png
+example_image/images/A14_D14.png	image_examples/example_image/images/A14_D14.png
+example_image/images/A15_D15.png	image_examples/example_image/images/A15_D15.png
+example_image/images/A15_D15_2.png	image_examples/example_image/images/A15_D15_2.png
+example_image/images/A16_D16.png	image_examples/example_image/images/A16_D16.png
+example_image/images/A16_D16_2.png	image_examples/example_image/images/A16_D16_2.png
+example_image/images/A17_D17.png	image_examples/example_image/images/A17_D17.png
+example_image/images/A17_D17_2.png	image_examples/example_image/images/A17_D17_2.png
+example_image/images/A1_D1.png	image_examples/example_image/images/A1_D1.png
+example_image/images/A1_D1_2.png	image_examples/example_image/images/A1_D1_2.png
+example_image/images/A2_D2.png	image_examples/example_image/images/A2_D2.png
+example_image/images/A3_D3.png	image_examples/example_image/images/A3_D3.png
+example_image/images/A4_D4.png	image_examples/example_image/images/A4_D4.png
+example_image/images/A4_D4_2.png	image_examples/example_image/images/A4_D4_2.png
+example_image/images/A5_D5.png	image_examples/example_image/images/A5_D5.png
+example_image/images/A5_D5_2.png	image_examples/example_image/images/A5_D5_2.png
+example_image/images/A6_D6.png	image_examples/example_image/images/A6_D6.png
+example_image/images/A6_D6_2.png	image_examples/example_image/images/A6_D6_2.png
+example_image/images/A6_D6_3.png	image_examples/example_image/images/A6_D6_3.png
+example_image/images/A7_D7.png	image_examples/example_image/images/A7_D7.png
+example_image/images/A7_D7_2.png	image_examples/example_image/images/A7_D7_2.png
+example_image/images/A8_D8.png	image_examples/example_image/images/A8_D8.png
+example_image/images/A8_D8_2.png	image_examples/example_image/images/A8_D8_2.png
+example_image/images/A8_D8_3.png	image_examples/example_image/images/A8_D8_3.png
+example_image/images/A9_D9.png	image_examples/example_image/images/A9_D9.png
+example_image/images/E10_H10.png	image_examples/example_image/images/E10_H10.png
+example_image/images/E10_H10_2.png	image_examples/example_image/images/E10_H10_2.png
+example_image/images/E10_H10_3.png	image_examples/example_image/images/E10_H10_3.png
+example_image/images/E10_H10_4.png	image_examples/example_image/images/E10_H10_4.png
+example_image/images/E11_H11.png	image_examples/example_image/images/E11_H11.png
+example_image/images/E11_H11_2.png	image_examples/example_image/images/E11_H11_2.png
+example_image/images/E12_H12.png	image_examples/example_image/images/E12_H12.png
+example_image/images/E13_H13.png	image_examples/example_image/images/E13_H13.png
+example_image/images/E14_H14.png	image_examples/example_image/images/E14_H14.png
+example_image/images/E14_H14_2.png	image_examples/example_image/images/E14_H14_2.png
+example_image/images/E14_H14_3.png	image_examples/example_image/images/E14_H14_3.png
+example_image/images/E14_H14_4.png	image_examples/example_image/images/E14_H14_4.png
+example_image/images/E15_H15.png	image_examples/example_image/images/E15_H15.png
+example_image/images/E16_H16.png	image_examples/example_image/images/E16_H16.png
+example_image/images/E17_H17.png	image_examples/example_image/images/E17_H17.png
+example_image/images/E1_H1.png	image_examples/example_image/images/E1_H1.png
+example_image/images/E1_H1_2.png	image_examples/example_image/images/E1_H1_2.png
+example_image/images/E2_H2.png	image_examples/example_image/images/E2_H2.png
+example_image/images/E3_H3.png	image_examples/example_image/images/E3_H3.png
+example_image/images/E3_H3_2.png	image_examples/example_image/images/E3_H3_2.png
+example_image/images/E3_H3_3.png	image_examples/example_image/images/E3_H3_3.png
+example_image/images/E4_H4.png	image_examples/example_image/images/E4_H4.png
+example_image/images/E4_H4_2.png	image_examples/example_image/images/E4_H4_2.png
+example_image/images/E5_H5.png	image_examples/example_image/images/E5_H5.png
+example_image/images/E5_H5_2.png	image_examples/example_image/images/E5_H5_2.png
+example_image/images/E6_H6.png	image_examples/example_image/images/E6_H6.png
+example_image/images/E7_H7.png	image_examples/example_image/images/E7_H7.png
+example_image/images/E8_H8.png	image_examples/example_image/images/E8_H8.png
+example_image/images/E8_H8_2.png	image_examples/example_image/images/E8_H8_2.png
+example_image/images/E9_H9.png	image_examples/example_image/images/E9_H9.png
+example_image/images/E9_H9_2.png	image_examples/example_image/images/E9_H9_2.png
+example_image/manifest.json	image_examples/example_image/manifest.json
+example_image/masks copy/A10_D10_nomask.txt	image_examples/example_image/masks copy/A10_D10_nomask.txt
+example_image/masks copy/A11_D11_2_inst01.png	image_examples/example_image/masks copy/A11_D11_2_inst01.png
+example_image/masks copy/A11_D11_2_nomask.txt	image_examples/example_image/masks copy/A11_D11_2_nomask.txt
+example_image/masks copy/A11_D11_3_nomask.txt	image_examples/example_image/masks copy/A11_D11_3_nomask.txt
+example_image/masks copy/A11_D11_inst01.png	image_examples/example_image/masks copy/A11_D11_inst01.png
+example_image/masks copy/A12_D12_nomask.txt	image_examples/example_image/masks copy/A12_D12_nomask.txt
+example_image/masks copy/A13_D13_nomask.txt	image_examples/example_image/masks copy/A13_D13_nomask.txt
+example_image/masks copy/A14_D14_inst01.png	image_examples/example_image/masks copy/A14_D14_inst01.png
+example_image/masks copy/A15_D15_2_nomask.txt	image_examples/example_image/masks copy/A15_D15_2_nomask.txt
+example_image/masks copy/A15_D15_inst01.png	image_examples/example_image/masks copy/A15_D15_inst01.png
+example_image/masks copy/A16_D16_2_nomask.txt	image_examples/example_image/masks copy/A16_D16_2_nomask.txt
+example_image/masks copy/A16_D16_inst01.png	image_examples/example_image/masks copy/A16_D16_inst01.png
+example_image/masks copy/A17_D17_2_nomask.txt	image_examples/example_image/masks copy/A17_D17_2_nomask.txt
+example_image/masks copy/A17_D17_inst01.png	image_examples/example_image/masks copy/A17_D17_inst01.png
+example_image/masks copy/A1_D1_2_nomask.txt	image_examples/example_image/masks copy/A1_D1_2_nomask.txt
+example_image/masks copy/A1_D1_inst01.png	image_examples/example_image/masks copy/A1_D1_inst01.png
+example_image/masks copy/A2_D2_nomask.txt	image_examples/example_image/masks copy/A2_D2_nomask.txt
+example_image/masks copy/A3_D3_nomask.txt	image_examples/example_image/masks copy/A3_D3_nomask.txt
+example_image/masks copy/A4_D4_2_nomask.txt	image_examples/example_image/masks copy/A4_D4_2_nomask.txt
+example_image/masks copy/A4_D4_inst01.png	image_examples/example_image/masks copy/A4_D4_inst01.png
+example_image/masks copy/A5_D5_2_nomask.txt	image_examples/example_image/masks copy/A5_D5_2_nomask.txt
+example_image/masks copy/A5_D5_inst01.png	image_examples/example_image/masks copy/A5_D5_inst01.png
+example_image/masks copy/A6_D6_2_inst01.png	image_examples/example_image/masks copy/A6_D6_2_inst01.png
+example_image/masks copy/A6_D6_3_nomask.txt	image_examples/example_image/masks copy/A6_D6_3_nomask.txt
+example_image/masks copy/A6_D6_inst01.png	image_examples/example_image/masks copy/A6_D6_inst01.png
+example_image/masks copy/A7_D7_2_nomask.txt	image_examples/example_image/masks copy/A7_D7_2_nomask.txt
+example_image/masks copy/A7_D7_inst01.png	image_examples/example_image/masks copy/A7_D7_inst01.png
+example_image/masks copy/A8_D8_2_inst01.png	image_examples/example_image/masks copy/A8_D8_2_inst01.png
+example_image/masks copy/A8_D8_3_nomask.txt	image_examples/example_image/masks copy/A8_D8_3_nomask.txt
+example_image/masks copy/A8_D8_inst01.png	image_examples/example_image/masks copy/A8_D8_inst01.png
+example_image/masks copy/A9_D9_nomask.txt	image_examples/example_image/masks copy/A9_D9_nomask.txt
+example_image/masks copy/E10_H10_2_inst01.png	image_examples/example_image/masks copy/E10_H10_2_inst01.png
+example_image/masks copy/E10_H10_3_inst01.png	image_examples/example_image/masks copy/E10_H10_3_inst01.png
+example_image/masks copy/E10_H10_4_nomask.txt	image_examples/example_image/masks copy/E10_H10_4_nomask.txt
+example_image/masks copy/E10_H10_inst01.png	image_examples/example_image/masks copy/E10_H10_inst01.png
+example_image/masks copy/E11_H11_2_nomask.txt	image_examples/example_image/masks copy/E11_H11_2_nomask.txt
+example_image/masks copy/E11_H11_inst01.png	image_examples/example_image/masks copy/E11_H11_inst01.png
+example_image/masks copy/E12_H12_nomask.txt	image_examples/example_image/masks copy/E12_H12_nomask.txt
+example_image/masks copy/E13_H13_nomask.txt	image_examples/example_image/masks copy/E13_H13_nomask.txt
+example_image/masks copy/E14_H14_2_inst01.png	image_examples/example_image/masks copy/E14_H14_2_inst01.png
+example_image/masks copy/E14_H14_3_inst01.png	image_examples/example_image/masks copy/E14_H14_3_inst01.png
+example_image/masks copy/E14_H14_4_nomask.txt	image_examples/example_image/masks copy/E14_H14_4_nomask.txt
+example_image/masks copy/E14_H14_inst01.png	image_examples/example_image/masks copy/E14_H14_inst01.png
+example_image/masks copy/E15_H15_nomask.txt	image_examples/example_image/masks copy/E15_H15_nomask.txt
+example_image/masks copy/E16_H16_nomask.txt	image_examples/example_image/masks copy/E16_H16_nomask.txt
+example_image/masks copy/E17_H17_inst01.png	image_examples/example_image/masks copy/E17_H17_inst01.png
+example_image/masks copy/E1_H1_2_nomask.txt	image_examples/example_image/masks copy/E1_H1_2_nomask.txt
+example_image/masks copy/E1_H1_inst01.png	image_examples/example_image/masks copy/E1_H1_inst01.png
+example_image/masks copy/E2_H2_nomask.txt	image_examples/example_image/masks copy/E2_H2_nomask.txt
+example_image/masks copy/E3_H3_2_inst01.png	image_examples/example_image/masks copy/E3_H3_2_inst01.png
+example_image/masks copy/E3_H3_3_nomask.txt	image_examples/example_image/masks copy/E3_H3_3_nomask.txt
+example_image/masks copy/E3_H3_inst01.png	image_examples/example_image/masks copy/E3_H3_inst01.png
+example_image/masks copy/E4_H4_2_nomask.txt	image_examples/example_image/masks copy/E4_H4_2_nomask.txt
+example_image/masks copy/E4_H4_inst01.png	image_examples/example_image/masks copy/E4_H4_inst01.png
+example_image/masks copy/E5_H5_2_nomask.txt	image_examples/example_image/masks copy/E5_H5_2_nomask.txt
+example_image/masks copy/E5_H5_inst01.png	image_examples/example_image/masks copy/E5_H5_inst01.png
+example_image/masks copy/E6_H6_nomask.txt	image_examples/example_image/masks copy/E6_H6_nomask.txt
+example_image/masks copy/E7_H7_nomask.txt	image_examples/example_image/masks copy/E7_H7_nomask.txt
+example_image/masks copy/E8_H8_2_nomask.txt	image_examples/example_image/masks copy/E8_H8_2_nomask.txt
+example_image/masks copy/E8_H8_inst01.png	image_examples/example_image/masks copy/E8_H8_inst01.png
+example_image/masks copy/E9_H9_2_nomask.txt	image_examples/example_image/masks copy/E9_H9_2_nomask.txt
+example_image/masks copy/E9_H9_inst01.png	image_examples/example_image/masks copy/E9_H9_inst01.png
+example_image/masks/A11_D11_2_inst01.png	image_examples/example_image/masks/A11_D11_2_inst01.png
+example_image/masks/A11_D11_2_nomask.txt	image_examples/example_image/masks/A11_D11_2_nomask.txt
+example_image/masks/A11_D11_inst01.png	image_examples/example_image/masks/A11_D11_inst01.png
+example_image/masks/A12_D12_nomask.txt	image_examples/example_image/masks/A12_D12_nomask.txt
+example_image/masks/A14_D14_inst01.png	image_examples/example_image/masks/A14_D14_inst01.png
+example_image/masks/A15_D15_inst01.png	image_examples/example_image/masks/A15_D15_inst01.png
+example_image/masks/A16_D16_inst01.png	image_examples/example_image/masks/A16_D16_inst01.png
+example_image/masks/A17_D17_inst01.png	image_examples/example_image/masks/A17_D17_inst01.png
+example_image/masks/A1_D1_2_nomask.txt	image_examples/example_image/masks/A1_D1_2_nomask.txt
+example_image/masks/A1_D1_inst01.png	image_examples/example_image/masks/A1_D1_inst01.png
+example_image/masks/A2_D2_nomask.txt	image_examples/example_image/masks/A2_D2_nomask.txt
+example_image/masks/A4_D4_inst01.png	image_examples/example_image/masks/A4_D4_inst01.png
+example_image/masks/A5_D5_inst01.png	image_examples/example_image/masks/A5_D5_inst01.png
+example_image/masks/A6_D6_2_inst01.png	image_examples/example_image/masks/A6_D6_2_inst01.png
+example_image/masks/A6_D6_inst01.png	image_examples/example_image/masks/A6_D6_inst01.png
+example_image/masks/A7_D7_2_nomask.txt	image_examples/example_image/masks/A7_D7_2_nomask.txt
+example_image/masks/A7_D7_inst01.png	image_examples/example_image/masks/A7_D7_inst01.png
+example_image/masks/A8_D8_2_inst01.png	image_examples/example_image/masks/A8_D8_2_inst01.png
+example_image/masks/A8_D8_inst01.png	image_examples/example_image/masks/A8_D8_inst01.png
+example_image/masks/E10_H10_2_inst01.png	image_examples/example_image/masks/E10_H10_2_inst01.png
+example_image/masks/E10_H10_3_inst01.png	image_examples/example_image/masks/E10_H10_3_inst01.png
+example_image/masks/E10_H10_inst01.png	image_examples/example_image/masks/E10_H10_inst01.png
+example_image/masks/E11_H11_inst01.png	image_examples/example_image/masks/E11_H11_inst01.png
+example_image/masks/E12_H12_nomask.txt	image_examples/example_image/masks/E12_H12_nomask.txt
+example_image/masks/E14_H14_2_inst01.png	image_examples/example_image/masks/E14_H14_2_inst01.png
+example_image/masks/E14_H14_3_inst01.png	image_examples/example_image/masks/E14_H14_3_inst01.png
+example_image/masks/E14_H14_inst01.png	image_examples/example_image/masks/E14_H14_inst01.png
+example_image/masks/E15_H15_nomask.txt	image_examples/example_image/masks/E15_H15_nomask.txt
+example_image/masks/E16_H16_nomask.txt	image_examples/example_image/masks/E16_H16_nomask.txt
+example_image/masks/E17_H17_inst01.png	image_examples/example_image/masks/E17_H17_inst01.png
+example_image/masks/E1_H1_2_nomask.txt	image_examples/example_image/masks/E1_H1_2_nomask.txt
+example_image/masks/E1_H1_inst01.png	image_examples/example_image/masks/E1_H1_inst01.png
+example_image/masks/E3_H3_2_inst01.png	image_examples/example_image/masks/E3_H3_2_inst01.png
+example_image/masks/E3_H3_3_nomask.txt	image_examples/example_image/masks/E3_H3_3_nomask.txt
+example_image/masks/E3_H3_inst01.png	image_examples/example_image/masks/E3_H3_inst01.png
+example_image/masks/E4_H4_inst01.png	image_examples/example_image/masks/E4_H4_inst01.png
+example_image/masks/E5_H5_2_nomask.txt	image_examples/example_image/masks/E5_H5_2_nomask.txt
+example_image/masks/E5_H5_inst01.png	image_examples/example_image/masks/E5_H5_inst01.png
+example_image/masks/E8_H8_2_nomask.txt	image_examples/example_image/masks/E8_H8_2_nomask.txt
+example_image/masks/E8_H8_inst01.png	image_examples/example_image/masks/E8_H8_inst01.png
+example_image/masks/E9_H9_inst01.png	image_examples/example_image/masks/E9_H9_inst01.png
+fine_tune.py	old_files/fine_tune.py
+image.csv	old_files/image.csv
+image_folder/E14_H14/E14_H14_1.png	image_examples/image_folder/E14_H14/E14_H14_1.png
+image_folder/E14_H14/E14_H14_2.png	image_examples/image_folder/E14_H14/E14_H14_2.png
+image_folder/E14_H14/E14_H14_3.png	image_examples/image_folder/E14_H14/E14_H14_3.png
+image_folder/E14_H14/E14_H14_crop_1.png	image_examples/image_folder/E14_H14/E14_H14_crop_1.png
+image_folder/E14_H14/E14_H14_crop_2.png	image_examples/image_folder/E14_H14/E14_H14_crop_2.png
+image_folder/E14_H14/E14_H14_crop_3.png	image_examples/image_folder/E14_H14/E14_H14_crop_3.png
+image_folder/E14_H14/E14_H14_mask_manifest.csv	image_examples/image_folder/E14_H14/E14_H14_mask_manifest.csv
+image_folder/small_E2_H2/small_E2_H2_1.png	image_examples/image_folder/small_E2_H2/small_E2_H2_1.png
+image_folder/small_E2_H2/small_E2_H2_2.png	image_examples/image_folder/small_E2_H2/small_E2_H2_2.png
+image_folder/small_E2_H2/small_E2_H2_3.png	image_examples/image_folder/small_E2_H2/small_E2_H2_3.png
+image_folder/small_E2_H2/small_E2_H2_4.png	image_examples/image_folder/small_E2_H2/small_E2_H2_4.png
+image_folder/small_E2_H2/small_E2_H2_5.png	image_examples/image_folder/small_E2_H2/small_E2_H2_5.png
+image_folder/small_E2_H2/small_E2_H2_crop_1.png	image_examples/image_folder/small_E2_H2/small_E2_H2_crop_1.png
+image_folder/small_E2_H2/small_E2_H2_crop_2.png	image_examples/image_folder/small_E2_H2/small_E2_H2_crop_2.png
+image_folder/small_E2_H2/small_E2_H2_crop_3.png	image_examples/image_folder/small_E2_H2/small_E2_H2_crop_3.png
+image_folder/small_E2_H2/small_E2_H2_crop_4.png	image_examples/image_folder/small_E2_H2/small_E2_H2_crop_4.png
+image_folder/small_E2_H2/small_E2_H2_crop_5.png	image_examples/image_folder/small_E2_H2/small_E2_H2_crop_5.png
+image_folder/small_E2_H2/small_E2_H2_mask_manifest.csv	image_examples/image_folder/small_E2_H2/small_E2_H2_mask_manifest.csv
+leaf_auricle.jpg	image_examples/leaf_auricle.jpg
+leaf_box_cad_v1.svg	image_examples/leaf_box_cad_v1.svg
+leaf_box_v3_steps_and_cut_template.png	image_examples/leaf_box_v3_steps_and_cut_template.png
+leaf_box_visual_v1.png	image_examples/leaf_box_visual_v1.png
+leaf_box_visual_v2_steps.png	image_examples/leaf_box_visual_v2_steps.png
+leaf_completion_model.py	old_files/leaf_completion_model.py
+leaf_completion_trainer.py	old_files/leaf_completion_trainer.py
+leaf_completion_v2.py	old_files/leaf_completion_v2.py
+leaf_completion_v3.py	old_files/leaf_completion_v3.py
+leaf_width_height.csv	old_files/leaf_width_height.csv
+manuscript	old_files/manuscript
+manuscript.aux	old_files/manuscript.aux
+manuscript.log	old_files/manuscript.log
+manuscript.pdf	old_files/manuscript.pdf
+manuscript.synctex.gz	old_files/manuscript.synctex.gz
+manuscript.tex	old_files/manuscript.tex
+mask_completion.py	old_files/mask_completion.py
+occlusion_augmentation.py	old_files/occlusion_augmentation.py
+old_models/plant_segmenter_neat copy.py	old_files/old_models/plant_segmenter_neat copy.py
+old_models/plant_segmenter_neat_fine_tune.py	old_files/old_models/plant_segmenter_neat_fine_tune.py
+old_models/plant_segmenter_neat_hidden_structure.py	old_files/old_models/plant_segmenter_neat_hidden_structure.py
+old_models/plant_segmenter_neat_without_finetuning.py	old_files/old_models/plant_segmenter_neat_without_finetuning.py
+old_models/plant_segmenter_neat_working.py	old_files/old_models/plant_segmenter_neat_working.py
+pix2gestalt_cli.py	old_files/pix2gestalt_cli.py
+plant_segmenter.py	old_files/plant_segmenter.py
+plant_segmenter_imageJ.py	old_files/plant_segmenter_imageJ.py
+references.bib	old_files/references.bib
+sam2_trainer_arabidopsis.py	old_files/sam2_trainer_arabidopsis.py
+segmentation_Meta2.ipynb	old_files/segmentation_Meta2.ipynb
+test_clean.py	old_files/test_clean.py
+test_completion.py	old_files/test_completion.py
+test_incomplete.py	old_files/test_incomplete.py
+test_incomplete_v2.py	old_files/test_incomplete_v2.py
+test_leaf_occlusion/test_grid.png	image_examples/test_leaf_occlusion/test_grid.png
+test_no_padding.py	old_files/test_no_padding.py
+test_simple.py	old_files/test_simple.py
+tip_classifier_trainer.py	old_files/tip_classifier_trainer.py
+tip_segmenter_model.py	old_files/tip_segmenter_model.py
+tip_segmenter_trainer.py	old_files/tip_segmenter_trainer.py
+train.py	old_files/train.py
+train_multi_image_batch.py	old_files/train_multi_image_batch.py

@@ -231,7 +231,7 @@ python plant_segmenter.py
 ```
 
 For SAM2, choose **SAM2** and click **Load bundle**, then pick your
-`sam2_bundle.pt`. Alternatively choose **YOLO** or **Custom model**; neither
+`SAM_bundle/sam2_bundle.pt`. Alternatively choose **YOLO** or **Custom model**; neither
 requires SAM2 for inference.
 
 Dependencies are listed in `../requirements.txt`. SAM2 itself must be

@@ -92,9 +92,9 @@ supported combination or an automatically maintained lockfile.
 
 ## SAM2 Smoke Parameters
 
-Checkpoint: the user's existing `sam2_bundle.pt`, including embedded config
+Checkpoint: the user's existing `SAM_bundle/sam2_bundle.pt`, including embedded config
 and checkpoint bytes. Model class: SAM2Base. Device: CPU with four Torch CPU
-threads. Source: `example_image/A1_D1.png` (2550 x 3510), downsampled without
+threads. Source: `image_examples/example_image/A1_D1.png` (2550 x 3510), downsampled without
 aspect-ratio distortion to 372 x 512 for a bounded smoke test.
 
 The test explicitly selected 8 points per side, 8 points per batch, zero crop

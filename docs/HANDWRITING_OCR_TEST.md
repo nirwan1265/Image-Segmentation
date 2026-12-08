@@ -26,7 +26,7 @@ detection or nearest-leaf assignment.
   default loading is cache-only.
 - `experiments/handwriting_samples.json`: full-resolution pixel boxes and
   counterclockwise rotations for 12 manually inspected labels, plus a blank
-  paper control. The photos are `example_image/A1_D1.png`, `A6_D6.png` and
+  paper control. The photos are `image_examples/example_image/A1_D1.png`, `A6_D6.png` and
   `E14_H14.png`. All selected labels are rotated 90 degrees upright before
   recognition. The user-written labels are beside the leaves in these photos.
 - `requirements-ocr-test.txt`: optional dependencies for a separate experiment

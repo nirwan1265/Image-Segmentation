@@ -45,7 +45,7 @@ permanent interpreter. The environment-local setting `PYTHONNOUSERSITE=1`
 prevents external `pip --user` packages from shadowing installed dependencies.
 It does not change `base` or global shell configuration.
 
-Use **Load bundle** for `sam2_bundle.pt`. The YOLO runtime and Nano base are
+Use **Load bundle** for `SAM_bundle/sam2_bundle.pt`. The YOLO runtime and Nano base are
 installed, but stock COCO weights are not a plant-specific trained model.
 Use the app's YOLO Download control (which reuses this cached base) / Load
 model, or load your own trusted trained segmentation checkpoint. The training

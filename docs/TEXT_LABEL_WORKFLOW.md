@@ -112,9 +112,9 @@ PYTHONNOUSERSITE=1 python -m unittest discover -s tests
 
 Actual CPU GUI/inference smoke check (not mocked):
 
-- Opened the repository's full-resolution `example_image/A1_D1.png` (2550 x 3510). PP-OCRv6 ran in the independent permanent Conda environment.
+- Opened the repository's full-resolution `image_examples/example_image/A1_D1.png` (2550 x 3510). PP-OCRv6 ran in the independent permanent Conda environment.
 - Detected five pieces for four handwritten names: `A41`, `I9`, `31`, `D`, `1`. Exercised review corrections to A1/B1/C1 and merging D + 1. No result was accepted by score.
-- Loaded the actual local `sam2_bundle.pt` through the GUI and used Segment (16 points/side, CPU). Removed five text-only proposals; 79 proposals remained. The deliberately broad SAM run produced overlapping/fragment candidates, so automatic matching correctly left all four names unresolved rather than guessing. Explicitly selected a nearby B1 pair; the other 78 masks kept default names.
+- Loaded the actual local `SAM_bundle/sam2_bundle.pt` through the GUI and used Segment (16 points/side, CPU). Removed five text-only proposals; 79 proposals remained. The deliberately broad SAM run produced overlapping/fragment candidates, so automatic matching correctly left all four names unresolved rather than guessing. Explicitly selected a nearby B1 pair; the other 78 masks kept default names.
 - Saved a complete package with masks, both crop representations, phenotype CSV, annotated image and reviewed-name provenance. Name/bundle reload behavior is additionally covered by automated tests.
 - Opened the actual Ultralytics bus sample with text mode off and ran the cached YOLO11n segmentation model: six masks. The already loaded SAM2 model reference was retained, and Paddle was not imported into the app process.
 - Both environments passed `python -m pip check`. Compared all 242 previously recorded app distribution metadata/record files: none changed.
